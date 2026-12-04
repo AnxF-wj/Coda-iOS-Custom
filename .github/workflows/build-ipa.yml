@@ -1,0 +1,82 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Build (Release, unsigned)
+        run: |
+          set -o pipefail
+          VERSION="0.1.5"
+          BUILD_NUMBER="$(git rev-list --count HEAD)"
+          echo "Building Coda $VERSION ($BUILD_NUMBER)"
+          xcodebuild -workspace ios/CodaIOS.xcworkspace -scheme CodaIOS \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/ios-dd" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            build 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Package IPA
+        run: |
+          VERSION="0.1.5"
+          APP="$RUNNER_TEMP/ios-dd/Build/Products/Release-iphoneos/CodaIOS.app"
+          test -d "$APP"
+          mkdir -p "$RUNNER_TEMP/payload/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/payload/Payload/"
+          (cd "$RUNNER_TEMP/payload" && zip -qry "$GITHUB_WORKSPACE/Coda-$VERSION-unsigned.ipa" Payload)
+          ls -lh "$GITHUB_WORKSPACE/Coda-$VERSION-unsigned.ipa"
+          shasum -a 256 "$GITHUB_WORKSPACE/Coda-$VERSION-unsigned.ipa" | tee "$GITHUB_WORKSPACE/Coda-$VERSION-unsigned.ipa.sha256"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Coda-${{ github.run_number }}-ipa
+          path: |
+            Coda-*-unsigned.ipa
+            Coda-*-unsigned.ipa.sha256
+          retention-days: 30
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ github.run_number }}
+          path: ${{ runner.temp }}/build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Publish rolling release
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="custom-v0.1.5"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "Coda 0.1.5 · 自定义版" \
+              --notes "在 Coda 0.1.4 基础上修改：排行榜可切换网易云 / QQ 音乐 / 酷狗 / 汽水四个平台；在线导入的音源可从原链接重新下载并加载最新版本（单个更新与一键全部更新）。安装包未签名，需用 Sideloadly / AltStore / TrollStore 自签。"
+          fi
+          gh release upload "$TAG" Coda-*-unsigned.ipa Coda-*-unsigned.ipa.sha256 --clobber
