@@ -217,14 +217,29 @@ final class HomeViewModel: ObservableObject {
 
 struct HomeView: View {
     @EnvironmentObject private var account: AccountStore
+    private var phoneLayout = PhonePageLayout()
 
     var body: some View {
-        if account.provider == .qishui {
-            QishuiHomeView()
-                .id(account.offlineScope)
-        } else {
-            StandardHomeView()
+        Group {
+            if account.provider == .qishui {
+                QishuiHomeView()
+                    .id(account.offlineScope)
+            } else {
+                StandardHomeView()
+            }
         }
+        #if os(iOS)
+        // Quick platform switch, collapsed into the navigation bar's leading
+        // corner so the 推荐 page stays uncluttered until it is used. The iPad's
+        // split view keeps its sidebar entry instead of a second control.
+        .toolbar {
+            if phoneLayout.isEnabled {
+                ToolbarItem(placement: .topBarLeading) {
+                    ProviderSwitchMenu()
+                }
+            }
+        }
+        #endif
     }
 }
 
