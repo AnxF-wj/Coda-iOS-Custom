@@ -29,7 +29,7 @@ jobs:
       - name: Build (Release, unsigned)
         run: |
           set -o pipefail
-          VERSION="0.1.6"
+          VERSION="0.1.7"
           BUILD_NUMBER="$(git rev-list --count HEAD)"
           echo "Building Coda $VERSION ($BUILD_NUMBER)"
           xcodebuild -workspace ios/CodaIOS.xcworkspace -scheme CodaIOS \
@@ -41,7 +41,7 @@ jobs:
 
       - name: Package IPA
         run: |
-          VERSION="0.1.6"
+          VERSION="0.1.7"
           APP="$RUNNER_TEMP/ios-dd/Build/Products/Release-iphoneos/CodaIOS.app"
           test -d "$APP"
           mkdir -p "$RUNNER_TEMP/payload/Payload"
@@ -73,10 +73,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="custom-v0.1.6"
+          TAG="custom-v0.1.7"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
-              --title "Coda 0.1.6 · 自定义版" \
+              --title "Coda 0.1.7 · 自定义版" \
               --notes "在 Coda 0.1.4 基础上修改：排行榜可切换网易云 / QQ 音乐 / 酷狗 / 汽水四个平台；在线导入的音源可从原链接重新下载并加载最新版本（单个更新与一键全部更新）。安装包未签名，需用 Sideloadly / AltStore / TrollStore 自签。"
           fi
           gh release upload "$TAG" Coda-*-unsigned.ipa Coda-*-unsigned.ipa.sha256 --clobber

@@ -34,13 +34,16 @@ struct CustomUnblockSource: UnblockSource {
     }
 
     func resolve(_ query: UnblockQuery, quality: AudioQuality, store: CustomSourceStore) async throws -> UnblockStream? {
-        let scripts = await store.enabledSources
+        // Best first: measured latency and declared tiers decide the order, so
+        // a fast lossless script is asked before a slow 128k one.
+        let scripts = await store.rankedEnabledSources(for: query.origin)
         var failure = Failure(reasons: [])
         for script in scripts {
             try Task.checkCancellation()
             do {
                 let (runtime, capabilities) = try await store.runtime(for: script.id)
-                return try await Self.resolve(query, quality: quality, runtime: runtime, capabilities: capabilities)
+                return try await Self.resolve(query, quality: quality, runtime: runtime, capabilities: capabilities,
+                                              scriptID: script.id, scriptName: script.name)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -52,8 +55,9 @@ struct CustomUnblockSource: UnblockSource {
     }
 
     /// One script: every platform it declares, each from the wanted tier down.
-    private static func resolve(_ query: UnblockQuery, quality: AudioQuality, runtime: LXScriptRuntime,
-                                capabilities: LXScriptRuntime.Capabilities) async throws -> UnblockStream {
+    static func resolve(_ query: UnblockQuery, quality: AudioQuality, runtime: LXScriptRuntime,
+                        capabilities: LXScriptRuntime.Capabilities,
+                        scriptID: String? = nil, scriptName: String? = nil) async throws -> UnblockStream {
         let platforms = platforms(for: query.origin, declared: capabilities)
         guard !platforms.isEmpty else {
             throw UnblockMiss.noStream(String(localized: "脚本不支持可匹配的平台"))
@@ -78,7 +82,8 @@ struct CustomUnblockSource: UnblockSource {
                 try Task.checkCancellation()
                 do {
                     let address = try await runtime.musicURL(platform: platform, quality: token, musicInfo: info)
-                    return try await stream(address, durationMS: query.durationMS)
+                    return try await stream(address, durationMS: query.durationMS,
+                                            scriptID: scriptID, scriptName: scriptName)
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
@@ -228,12 +233,13 @@ struct CustomUnblockSource: UnblockSource {
     /// drops previews: a short file over a full-length track reads as a very
     /// low bitrate. Only a definite refusal rejects the address; a probe that
     /// cannot connect or times out leaves the verdict to the player.
-    static func stream(_ address: String, durationMS: Int) async throws -> UnblockStream {
+    static func stream(_ address: String, durationMS: Int,
+                       scriptID: String? = nil, scriptName: String? = nil) async throws -> UnblockStream {
         guard let url = LXScriptRuntime.url(address), url.host != nil else {
             throw UnblockMiss.noStream(String(localized: "返回的播放地址无效"))
         }
         guard let (file, bitrate) = try await audioFile(at: url, durationMS: durationMS) else {
-            return UnblockStream(url: url, quality: nil)
+            return UnblockStream(url: url, quality: nil, scriptID: scriptID, scriptName: scriptName)
         }
         let seconds = Double(durationMS) / 1000
         let served = AudioQualityCheck.flacTier(header: file.header)
@@ -242,7 +248,8 @@ struct CustomUnblockSource: UnblockSource {
             AudioQualityOption.unifiedTitle(quality: $0, reportedBitrate: nil,
                                             byteCount: file.byteCount, durationSeconds: seconds)
         }
-        return UnblockStream(url: url, quality: served, bitrate: bitrate.map { Int($0) }, title: title)
+        return UnblockStream(url: url, quality: served, bitrate: bitrate.map { Int($0) }, title: title,
+                             scriptID: scriptID, scriptName: scriptName)
     }
 
     /// The probed file, or nil when the probe could not connect.

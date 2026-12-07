@@ -1844,9 +1844,14 @@ struct NowPlayingScrubber: View {
         // Keep quality controls outside the seek gesture's subtree.
         .overlay(alignment: .bottom) {
             if showsQualityControl {
-                NowPlayingQualityControl()
-                    .frame(width: 148, height: 24)
-                    .contentShape(Rectangle())
+                HStack(spacing: 6) {
+                    NowPlayingQualityControl()
+                        .frame(width: 148, height: 24)
+                    #if os(iOS)
+                    NowPlayingSourceControl()
+                    #endif
+                }
+                .contentShape(Rectangle())
             }
         }
         .accessibilityElement(children: .contain)

@@ -248,6 +248,12 @@ final class PlayerService: ObservableObject {
     /// The unblock loop owns failures of the stream it is opening.
     private var openingUnblockGeneration: Int?
     @Published private(set) var currentUnblockSourceID: AudioSourceID?
+    /// Which imported script is serving the current track, when the stream came
+    /// from a custom source. The player names it and can switch between scripts.
+    @Published private(set) var currentCustomSourceID: String?
+    /// Guards the manual source switch, which swaps the stream under a running
+    /// deck rather than restarting the song.
+    @Published private(set) var isSwitchingSource = false
     /// The resolve generation that already spent its one reload after a
     /// failed item, so a reload that fails too gives up instead of looping.
     private var itemRetryGeneration: Int?
@@ -744,6 +750,7 @@ final class PlayerService: ObservableObject {
             let previousExternalTitle = externalQualityTitle
             let previousExternalBitrate = externalBitrate
             let previousSourceID = currentUnblockSourceID
+            let previousScriptID = currentCustomSourceID
             // Hold a file lease until the replacement succeeds, so a cache trim
             // cannot remove the rollback file while the new stream is buffering.
             let previousCacheLease = audioCacheLease
@@ -771,6 +778,7 @@ final class PlayerService: ObservableObject {
             externalBitrate = external?.bitrate
             if let external { reportingBitrate = external.bitrate.map { $0 / 1000 } }
             currentUnblockSourceID = external?.id
+            currentCustomSourceID = external?.customSourceID
             AudioSpectrum.shared.beginPreparing()
             let loaded = await loadResolvedURL(track, url: url, durationMS: durationMS,
                 generation: generation, resumeAt: position)
@@ -792,6 +800,7 @@ final class PlayerService: ObservableObject {
                 externalQualityTitle = previousExternalTitle
                 externalBitrate = previousExternalBitrate
                 currentUnblockSourceID = previousSourceID
+                currentCustomSourceID = previousScriptID
                 transferredPreviousLeases = true
                 let restored = await installResolvedAsset(AVURLAsset(url: previousURL), for: track,
                     generation: generation, durationMS: nil,
@@ -810,6 +819,151 @@ final class PlayerService: ObservableObject {
         catch {
             guard generation == resolveGeneration, currentTrack?.id == track.id else { return }
             ToastCenter.shared.show("音质切换失败，继续原音质播放")
+        }
+    }
+
+    /// Switches the running track to another imported script, or to the best
+    /// one Coda knows about. The stream is swapped under the deck, so position,
+    /// queue and play state stay put; a failed switch restores what was playing.
+    ///
+    /// - Parameter scriptID: `nil` picks from the last latency check (the
+    ///   recommended script); a value forces that script.
+    func switchUnblockSource(to scriptID: String?) async {
+        guard !isSwitchingSource, !isSwitchingAudioQuality else { return }
+        guard let track = currentTrack else { return }
+        guard networkState.connected else {
+            ToastCenter.shared.show(String(localized: "切换音源需要联网"))
+            return
+        }
+        guard engine.hasCurrentItem, !isBuffering else {
+            ToastCenter.shared.show(String(localized: "正在缓冲，稍后再切换音源"))
+            return
+        }
+        let tier = SettingsManager.shared.preferredPlaybackQuality
+        let generation = resolveGeneration
+        let scope = offlineAccountScope
+        isSwitchingSource = true
+        isReplacingQualityStream = true
+        defer {
+            isSwitchingSource = false
+            isReplacingQualityStream = false
+        }
+
+        let resolved: ResolvedAudioSource
+        do {
+            if let scriptID {
+                let stream = try await CustomSourceStore.shared.resolve(track: track, quality: tier, scriptID: scriptID)
+                resolved = ResolvedAudioSource(id: .custom, stream: stream)
+            } else {
+                let resolution = await UnblockResolver.resolve(track, quality: tier)
+                guard let best = resolution.source else {
+                    ToastCenter.shared.show(String(localized: "没有找到可用的音源"))
+                    return
+                }
+                resolved = best
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            ToastCenter.shared.show(PlaybackFailure.describe(error))
+            return
+        }
+
+        guard generation == resolveGeneration, currentTrack?.id == track.id,
+              scope == offlineAccountScope else { return }
+        // The same stream is already playing: reloading would only interrupt it.
+        if resolved.id == currentUnblockSourceID, resolved.customSourceID == currentCustomSourceID,
+           resolved.url == engine.sourceURL {
+            ToastCenter.shared.show(String(localized: "当前已在「\(resolved.displayName)」"))
+            return
+        }
+
+        let position = livePlaybackTime
+        let previousURL = engine.sourceURL
+        let previous = (
+            quality: servedQuality, qishui: servedQishuiQualityOption, bitrate: reportingBitrate,
+            duration: duration, trial: isTrial, name: unblockSource, title: externalQualityTitle,
+            externalBitrate: externalBitrate, sourceID: currentUnblockSourceID,
+            scriptID: currentCustomSourceID, lease: audioCacheLease, offlineLease: offlinePlaybackLease)
+        audioCacheLease = nil
+        offlinePlaybackLease = nil
+        var transferredPreviousLeases = false
+        defer {
+            if !transferredPreviousLeases {
+                if let lease = previous.lease { releaseAudioCacheLease(lease) }
+                if let lease = previous.offlineLease {
+                    Task { try? await OfflineStore.shared.release(lease) }
+                }
+            }
+        }
+
+        progress = position
+        servedQuality = resolved.quality?.rawValue
+        servedQishuiQualityOption = nil
+        reportingBitrate = resolved.bitrate.map { $0 / 1000 }
+        isTrial = false
+        unblockSource = resolved.displayName
+        externalQualityTitle = resolved.title
+        externalBitrate = resolved.bitrate
+        currentUnblockSourceID = resolved.id
+        currentCustomSourceID = resolved.customSourceID
+        AudioSpectrum.shared.beginPreparing()
+
+        let loaded = await loadResolvedURL(track, url: resolved.url, durationMS: nil,
+                                           generation: generation, resumeAt: position)
+        guard generation == resolveGeneration, currentTrack?.id == track.id else { return }
+        if case .loaded = loaded {
+            transferredPreviousLeases = true
+            scheduleLyricsResync()
+            persistState()
+            announceSourceChange(from: previous.quality, to: servedQuality, name: resolved.displayName)
+            return
+        }
+        guard let previousURL else {
+            ToastCenter.shared.show(String(localized: "切换失败，请重新播放"))
+            return
+        }
+        servedQuality = previous.quality
+        servedQishuiQualityOption = previous.qishui
+        reportingBitrate = previous.bitrate
+        duration = previous.duration
+        NowPlayingManager.shared.updateMetadata(for: track, duration: duration)
+        isTrial = previous.trial
+        unblockSource = previous.name
+        externalQualityTitle = previous.title
+        externalBitrate = previous.externalBitrate
+        currentUnblockSourceID = previous.sourceID
+        currentCustomSourceID = previous.scriptID
+        transferredPreviousLeases = true
+        let restored = await installResolvedAsset(AVURLAsset(url: previousURL), for: track,
+            generation: generation, durationMS: nil,
+            remoteURL: previousURL.isFileURL ? nil : previousURL,
+            cacheLease: previous.lease, offlineLease: previous.offlineLease, resumeAt: position)
+        guard generation == resolveGeneration, currentTrack?.id == track.id else { return }
+        if case .loaded = restored {
+            ToastCenter.shared.show(String(localized: "切换失败，已恢复原音源"))
+        } else {
+            ToastCenter.shared.show(String(localized: "切换失败，请重新播放"))
+        }
+    }
+
+    /// A quiet line about the tier change: an upgrade is worth confirming, and
+    /// so is losing lossless, since the ear notices a drop it did not ask for.
+    private func announceSourceChange(from old: String?, to new: String?, name: String) {
+        let before = old.flatMap(AudioQuality.init(rawValue:))
+        let after = new.flatMap(AudioQuality.init(rawValue:))
+        guard let before, let after else {
+            ToastCenter.shared.show(String(localized: "已切换到「\(name)」"))
+            return
+        }
+        let oldRank = AudioQuality.allCases.firstIndex(of: before) ?? 0
+        let newRank = AudioQuality.allCases.firstIndex(of: after) ?? 0
+        if newRank > oldRank {
+            ToastCenter.shared.show(String(localized: "音质升级：\(before.badge) → \(after.badge)"))
+        } else if newRank < oldRank {
+            ToastCenter.shared.show(String(localized: "音质降级：\(before.badge) → \(after.badge)"))
+        } else {
+            ToastCenter.shared.show(String(localized: "已切换到「\(name)」"))
         }
     }
 
@@ -1170,6 +1324,7 @@ final class PlayerService: ObservableObject {
         servedQuality = nil
         unblockSource = nil
         currentUnblockSourceID = nil
+        currentCustomSourceID = nil
         attemptedUnblockSources.removeAll()
         playbackFailure = nil
         isTrial = false
@@ -1340,6 +1495,7 @@ final class PlayerService: ObservableObject {
             guard let unblocked = resolution.unblock else { return resolution }
 
             currentUnblockSourceID = unblocked.id
+            currentCustomSourceID = unblocked.customSourceID
             unblockSource = unblocked.displayName
             externalQualityTitle = unblocked.title
             externalBitrate = unblocked.bitrate
@@ -1355,6 +1511,7 @@ final class PlayerService: ObservableObject {
             noteFailure(source: unblocked.id, reason: engine.error.map(PlaybackFailure.describe)
                         ?? String(localized: "音频无法播放"))
             currentUnblockSourceID = nil
+            currentCustomSourceID = nil
             unblockSource = nil
             externalQualityTitle = nil
             externalBitrate = nil
@@ -1573,6 +1730,7 @@ final class PlayerService: ObservableObject {
         noteFailure(source: sourceID, reason: PlaybackFailure.describe(error))
         let resumeAt = progress > 1 ? progress : 0
         currentUnblockSourceID = nil
+        currentCustomSourceID = nil
         unblockSource = nil
         clearEngine()
         releaseCurrentPlaybackResources()

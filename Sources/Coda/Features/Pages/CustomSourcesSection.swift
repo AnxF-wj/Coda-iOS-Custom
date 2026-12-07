@@ -281,7 +281,13 @@ struct CustomSourcesSection: View {
                 #endif
             }
         } footer: {
-            Text("Coda 不提供、也不推荐任何音源，导入的脚本及其访问的服务由你自行选择并承担责任，请遵守所在地法律法规。从链接导入的音源可点行尾按钮重新下载最新版本。")
+            VStack(alignment: .leading, spacing: 4) {
+                if store.hasLatencyCheck, let summary = store.recommendedSummary {
+                    Text("推荐音源：\(summary)，播放时会优先尝试")
+                        .foregroundStyle(Theme.accent)
+                }
+                Text("Coda 不提供、也不推荐任何音源，导入的脚本及其访问的服务由你自行选择并承担责任，请遵守所在地法律法规。从链接导入的音源可点行尾按钮重新下载最新版本。")
+            }
         }
         .disabled(presentation.isImporting)
         .onPreferenceChange(SourceRowFrames.self) { rowFrames = $0 }
@@ -309,6 +315,9 @@ struct CustomSourcesSection: View {
                             availabilityDot(source)
                             Text(source.name)
                             latency(source)
+                            if store.hasLatencyCheck, store.recommendedSourceID == source.id {
+                                recommendedBadge
+                            }
                         }
                         if let detail = Self.detail(source) {
                             Text(detail)
@@ -507,6 +516,19 @@ struct CustomSourcesSection: View {
         case ..<3000: return .orange
         default: return .red
         }
+    }
+
+    /// Playback asks this script first: the best mix of latency and tier from
+    /// the last check.
+    private var recommendedBadge: some View {
+        Text("推荐")
+            .font(Theme.Typography.caption.weight(.semibold))
+            .foregroundStyle(Theme.accent)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(Theme.accent.opacity(0.15)))
+            .fixedSize()
+            .accessibilityLabel("推荐音源")
     }
 
     /// Why the latency check failed; shown only when the script itself loaded.

@@ -50,17 +50,20 @@ final class CustomSourceStore: ObservableObject {
     }
 
     enum ImportError: LocalizedError {
-        case empty, tooLarge, notScript, invalidURL, download(Int), missingLink, busy
+        case empty, tooLarge, notScript, invalidURL, download(Int), missingLink, busy, html
 
         var errorDescription: String? {
             switch self {
             case .empty: return String(localized: "文件为空")
             case .tooLarge: return String(localized: "脚本超过 5 MB")
             case .notScript: return String(localized: "不是有效的音源脚本")
-            case .invalidURL: return String(localized: "请输入 http 或 https 链接")
-            case .download(let status): return String(localized: "下载失败（HTTP \(status)）")
+            case .invalidURL: return String(localized: "链接无效，请粘贴完整的 http(s) 地址")
+            case .download(let status):
+                if status == 404 { return String(localized: "链接已失效（HTTP 404），请检查发布地址") }
+                return String(localized: "下载失败（HTTP \(status)）")
             case .missingLink: return String(localized: "这个音源没有导入链接，无法在线更新")
             case .busy: return String(localized: "正在更新，请稍候")
+            case .html: return String(localized: "链接打开的是网页而不是脚本，请改用 raw 或直链地址")
             }
         }
     }
@@ -103,6 +106,72 @@ final class CustomSourceStore: ObservableObject {
 
     var enabledSources: [CustomSource] { sources.filter(\.isEnabled) }
     var hasEnabledSources: Bool { sources.contains(where: \.isEnabled) }
+
+    // MARK: - Ranking
+
+    /// What playback knows about a script without asking it anything.
+    func signals(for source: CustomSource) -> SourceRanking.Signals {
+        var signals = SourceRanking.Signals(capabilities: source.capabilities, isEnabled: source.isEnabled)
+        switch latencies[source.id] {
+        case .measured(let milliseconds): signals.latencyMS = milliseconds
+        case .failed: signals.latencyFailed = true
+        case .measuring, nil: break
+        }
+        return signals
+    }
+
+    func rankings(for origin: MusicProvider?) -> [SourceRanking.Entry] {
+        SourceRanking.rank(sources.map { (id: $0.id, signals: signals(for: $0)) }, origin: origin)
+    }
+
+    /// The script playback should ask first, from the last latency check.
+    var recommendedSourceID: String? {
+        rankings(for: AccountStore.shared.provider).first(where: \.isRecommended)?.id
+    }
+
+    /// True once a latency check has produced at least one number, so the list
+    /// does not claim a recommendation based on nothing.
+    var hasLatencyCheck: Bool {
+        latencies.values.contains { if case .measured = $0 { return true } else { return false } }
+    }
+
+    /// "「name」（120ms · 无损）" for the recommended script.
+    var recommendedSummary: String? {
+        guard let id = recommendedSourceID, let source = sources.first(where: { $0.id == id }) else { return nil }
+        var parts: [String] = []
+        if case .measured(let milliseconds)? = latencies[id] { parts.append("\(milliseconds)ms") }
+        if let quality = SourceRanking.qualityText(source.capabilities, origin: AccountStore.shared.provider) {
+            parts.append(quality)
+        }
+        let detail = parts.isEmpty ? "" : "（\(parts.joined(separator: " · "))）"
+        return "「\(source.name)」\(detail)"
+    }
+
+    /// Enabled scripts, best first, so a gray track is served by the fastest
+    /// high-tier script instead of whichever happens to be at the top of the list.
+    func rankedEnabledSources(for origin: MusicProvider?) -> [CustomSource] {
+        let enabled = enabledSources
+        let entries = SourceRanking.rank(enabled.map { (id: $0.id, signals: signals(for: $0)) }, origin: origin)
+        var order: [String: Int] = [:]
+        for (index, entry) in entries.enumerated() { order[entry.id] = index }
+        return enabled.enumerated().sorted { lhs, rhs in
+            (order[lhs.element.id] ?? Int.max, lhs.offset) < (order[rhs.element.id] ?? Int.max, rhs.offset)
+        }.map(\.element)
+    }
+
+    // MARK: - One script
+
+    /// Resolves a track through exactly one imported script, for the player's
+    /// source switcher.
+    func resolve(track: Track, quality: AudioQuality, scriptID: String) async throws -> UnblockStream {
+        guard let source = sources.first(where: { $0.id == scriptID }) else { throw ImportError.notScript }
+        guard source.isEnabled else { throw ImportError.notScript }
+        let (runtime, capabilities) = try await runtime(for: source.id)
+        return try await CustomUnblockSource.resolve(
+            UnblockQuery(track: track), quality: quality,
+            runtime: runtime, capabilities: capabilities,
+            scriptID: source.id, scriptName: source.name)
+    }
 
     // MARK: - Import
 
@@ -222,15 +291,20 @@ final class CustomSourceStore: ObservableObject {
 
     /// Fetches a script over HTTP, bypassing any cached copy so an update check
     /// sees what the server currently publishes.
+    ///
+    /// Links arrive pasted from chats, GitHub pages and shorteners, so they are
+    /// normalized first (`CustomSourceLink`); GitHub's HTML file page is turned
+    /// into its raw form instead of failing to parse.
     private static func download(_ address: String) async throws -> (Data, URL) {
-        guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
-              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { throw ImportError.invalidURL }
+        guard let url = CustomSourceLink.url(address) else { throw ImportError.invalidURL }
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("text/plain, */*", forHTTPHeaderField: "Accept")
         request.cachePolicy = .reloadIgnoringLocalCacheData
         let (data, response) = try await URLSession.shared.data(for: request)
-        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            throw ImportError.download(http.statusCode)
+        if let http = response as? HTTPURLResponse {
+            guard (200..<300).contains(http.statusCode) else { throw ImportError.download(http.statusCode) }
+            if let type = http.mimeType?.lowercased(), type.contains("html") { throw ImportError.html }
         }
         return (data, url)
     }
