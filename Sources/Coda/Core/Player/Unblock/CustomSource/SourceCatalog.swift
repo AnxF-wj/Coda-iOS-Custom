@@ -66,6 +66,11 @@ enum SourceCatalog {
         SourceCatalogEntry(name: "全豆要", url: raw("qdy"), note: "多链路自动回退"),
         SourceCatalogEntry(name: "轻量音源", url: raw("qingliang"), note: "四平台多源并发"),
         SourceCatalogEntry(name: "fish_music", url: raw("fish"), note: "多平台聚合"),
+        SourceCatalogEntry(name: "溯音", url: raw("suyin"), note: "多平台聚合"),
+        SourceCatalogEntry(name: "星海", url: raw("xinghai"), note: "星海音乐源 · 多平台"),
+        SourceCatalogEntry(name: "星澜聚合", url: raw("xinglan"), note: "星澜聚合音源（StellarWave）"),
+        SourceCatalogEntry(name: "玉宁熙 Pro", url: raw("yuningxi"), note: "lx-玉宁熙-Pro · 多平台"),
+        SourceCatalogEntry(name: "HelloWorld", url: raw("helloworld"), note: "多平台聚合"),
     ]
 
     private static func raw(_ folder: String) -> String {

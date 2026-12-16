@@ -62,6 +62,31 @@
       "name": "fish_music",
       "url": "https://raw.githubusercontent.com/pdone/lx-music-source/main/fish/latest.js",
       "note": "多平台聚合"
+    },
+    {
+      "name": "溯音",
+      "url": "https://raw.githubusercontent.com/pdone/lx-music-source/main/suyin/latest.js",
+      "note": "多平台聚合"
+    },
+    {
+      "name": "星海",
+      "url": "https://raw.githubusercontent.com/pdone/lx-music-source/main/xinghai/latest.js",
+      "note": "星海音乐源 · 多平台"
+    },
+    {
+      "name": "星澜聚合",
+      "url": "https://raw.githubusercontent.com/pdone/lx-music-source/main/xinglan/latest.js",
+      "note": "星澜聚合音源（StellarWave）"
+    },
+    {
+      "name": "玉宁熙 Pro",
+      "url": "https://raw.githubusercontent.com/pdone/lx-music-source/main/yuningxi/latest.js",
+      "note": "lx-玉宁熙-Pro · 多平台"
+    },
+    {
+      "name": "HelloWorld",
+      "url": "https://raw.githubusercontent.com/pdone/lx-music-source/main/helloworld/latest.js",
+      "note": "多平台聚合"
     }
   ]
 }
