@@ -1,16 +1,32 @@
 import Foundation
 
 /// Turns what people actually paste — a link copied from GitHub's file page, a
-/// chat message that wrapped it in brackets, a link with a Chinese file name,
-/// or one without `https://` — into a URL the app can download from.
+/// chat message that wrapped it in brackets, a link through a GitHub proxy, a
+/// link with a Chinese file name, or one without `https://` — into a URL the
+/// app can download from.
 ///
 /// Live sources are often published on GitHub, whose normal page URL serves
 /// HTML; the raw form serves the script, so that rewrite happens here instead
-/// of failing later with "not a script".
+/// of failing later with "not a script". Links that already point at a proxy
+/// are unwrapped back to the canonical raw URL so updates stay stable, and
+/// `mirrors(for:)` lists fallbacks (jsDelivr, proxies) for when GitHub itself
+/// is slow or unreachable.
 enum CustomSourceLink {
+    /// Hosts that mirror GitHub raw files by prepending their own origin.
+    private static let proxyHosts: Set<String> = [
+        "ghproxy.net", "gh-proxy.org", "gh.llkk.cc", "github.moeyy.xyz",
+        "ghproxy.cn", "gh.api.99988866.333.xyz", "gh.api.99988866.xyz", "ghp.ci",
+        "ghfast.top", "gh-proxy.com",
+    ]
+    /// Public mirrors tried after the canonical address fails.
+    private static let mirrorPrefixes: [String] = [
+        "https://ghproxy.cn/", "https://ghproxy.net/", "https://gh-proxy.org/",
+    ]
+
     static func url(_ address: String) -> URL? {
         guard var text = clean(address), !text.isEmpty else { return nil }
         text = addingScheme(text)
+        text = unwrapProxy(text)
         text = rawGitHub(text)
         guard hasHost(text) else { return nil }
         if let direct = URL(string: text), direct.host != nil { return direct }
@@ -23,11 +39,46 @@ enum CustomSourceLink {
         return url
     }
 
+    /// Alternative addresses that serve the same file when the canonical host
+    /// cannot be reached (raw.githubusercontent.com is blocked in some places).
+    static func mirrors(for url: URL) -> [URL] {
+        guard let host = url.host?.lowercased() else { return [] }
+        var mirrors: [URL] = []
+        guard host == "raw.githubusercontent.com" || host == "github.com" else { return [] }
+        func addProxy(_ prefix: String) {
+            if let mirror = URL(string: prefix + url.absoluteString), !mirrors.contains(mirror), mirror != url {
+                mirrors.append(mirror)
+            }
+        }
+        // First proxy, then jsDelivr (very reachable, though branch files are
+        // cached for a while), then the remaining proxies.
+        if let first = mirrorPrefixes.first { addProxy(first) }
+        if host == "raw.githubusercontent.com" {
+            let parts = url.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+            if parts.count >= 4 {
+                let owner = parts[0]
+                let repo = parts[1]
+                let branch = parts[2]
+                let path = parts[3...].joined(separator: "/")
+                let encodedPath = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? path
+                if let jsdelivr = URL(string: "https://cdn.jsdelivr.net/gh/\(owner)/\(repo)@\(branch)/\(encodedPath)"),
+                   jsdelivr != url {
+                    mirrors.append(jsdelivr)
+                }
+            }
+        }
+        for prefix in mirrorPrefixes.dropFirst() { addProxy(prefix) }
+        return mirrors
+    }
+
     /// Trims wrappers the clipboard adds: whitespace, quotes, markdown links and
     /// trailing Chinese punctuation. Newlines inside a pasted block of several
     /// links are cut at the first one.
     private static func clean(_ address: String) -> String? {
         var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\u{200B}", with: "")
+            .replacingOccurrences(of: "\u{FEFF}", with: "")
+            .replacingOccurrences(of: "\u{00A0}", with: " ")
         if let start = text.firstIndex(where: { !"\"'`“”‘’<《「".contains($0) }) {
             text = String(text[start...])
         }
@@ -39,7 +90,7 @@ enum CustomSourceLink {
         }
         text = text.replacingOccurrences(of: " ", with: "")
             .replacingOccurrences(of: "\t", with: "")
-        while let last = text.last, "\"'`”’>」》。，,；;）)".contains(last) {
+        while let last = text.last, "\"'`”’>」》。，,；;）)]】".contains(last) {
             text.removeLast()
         }
         return text
@@ -59,6 +110,24 @@ enum CustomSourceLink {
     private static func hasHost(_ text: String) -> Bool {
         guard let url = URL(string: text), let host = url.host, !host.isEmpty else { return false }
         return true
+    }
+
+    /// `https://ghproxy.net/https://raw.githubusercontent.com/...` → the raw URL
+    /// underneath, so the stored link is the canonical one.
+    private static func unwrapProxy(_ text: String) -> String {
+        guard let components = URLComponents(string: text), let host = components.host?.lowercased(),
+              proxyHosts.contains(host) else { return text }
+        var inner = components.path
+        while inner.hasPrefix("/") { inner.removeFirst() }
+        if let range = inner.range(of: "https://") ?? inner.range(of: "http://") {
+            inner = String(inner[range.lowerBound...])
+        } else if inner.hasPrefix("raw.githubusercontent.com") || inner.hasPrefix("github.com") {
+            inner = "https://" + inner
+        } else {
+            return text
+        }
+        if let decoded = inner.removingPercentEncoding { inner = decoded }
+        return inner.contains(".") ? inner : text
     }
 
     /// github.com/<owner>/<repo>/blob/<ref>/<path> → raw.githubusercontent.com/…

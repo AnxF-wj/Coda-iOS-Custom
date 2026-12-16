@@ -225,7 +225,9 @@ struct CustomUnblockSource: UnblockSource {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
-        configuration.timeoutIntervalForRequest = 6
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 9
+        configuration.timeoutIntervalForResource = 14
         return URLSession(configuration: configuration)
     }()
 
@@ -253,10 +255,14 @@ struct CustomUnblockSource: UnblockSource {
     }
 
     /// The probed file, or nil when the probe could not connect.
-    private static func audioFile(at url: URL, durationMS: Int) async throws -> (file: Probe, bitrate: Double?)? {
-        var probe = await probe(url, ranged: true)
-        // Some servers refuse a range but serve the file.
-        if case .refused = probe { probe = await Self.probe(url, ranged: false) }
+    private static func audioFile(at url: URL, durationMS: Int, timeout: TimeInterval = 5,
+                                  retries: Bool = true) async throws -> (file: Probe, bitrate: Double?)? {
+        let ranged = await Self.probe(url, ranged: true, timeout: timeout)
+        var probe = ranged
+        // Some servers refuse a range, and a timed-out range request often
+        // works as a plain GET: try that before calling the server mute.
+        if retries, case .refused = probe { probe = await Self.probe(url, ranged: false, timeout: timeout) }
+        if retries, case .unknown = probe { probe = await Self.probe(url, ranged: false, timeout: timeout) }
         let file: Probe
         switch probe {
         case .file(let found): file = found
@@ -286,6 +292,10 @@ struct CustomUnblockSource: UnblockSource {
     /// Milliseconds from asking the script for an address to the first audio
     /// bytes, on the first platform that answers. Includes the audio server
     /// because some scripts build the address without any request of their own.
+    ///
+    /// A probe that gets no definitive answer (slow CDN, Range refused) still
+    /// counts as measured rather than failed: the source did hand out an
+    /// address, and reporting "检测失败" for a slow server hides that.
     static func measureLatency(runtime: LXScriptRuntime, capabilities: LXScriptRuntime.Capabilities) async throws -> Int {
         let platforms = (searchablePlatforms + ["kw"]).filter { capabilities[$0] != nil }
         guard !platforms.isEmpty else {
@@ -306,9 +316,7 @@ struct CustomUnblockSource: UnblockSource {
                 guard let url = LXScriptRuntime.url(address), url.host != nil else {
                     throw UnblockMiss.noStream(String(localized: "返回的播放地址无效"))
                 }
-                guard try await audioFile(at: url, durationMS: latencyQuery.durationMS) != nil else {
-                    throw UnblockMiss.noStream(String(localized: "音频服务器没有返回数据"))
-                }
+                _ = try await audioFile(at: url, durationMS: latencyQuery.durationMS, timeout: 5, retries: false)
                 let elapsed = (clock.now - start).components
                 return max(1, Int(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000))
             } catch is CancellationError {
@@ -330,10 +338,12 @@ struct CustomUnblockSource: UnblockSource {
         var isMP4: Bool { header.count >= 8 && header.dropFirst(4).prefix(4).elementsEqual(Data("ftyp".utf8)) }
     }
 
-    private static func probe(_ url: URL, ranged: Bool) async -> ProbeResult {
-        var request = URLRequest(url: url, timeoutInterval: 4)
+    private static func probe(_ url: URL, ranged: Bool, timeout: TimeInterval = 5) async -> ProbeResult {
+        var request = URLRequest(url: url, timeoutInterval: timeout)
         if ranged { request.setValue("bytes=0-41", forHTTPHeaderField: "Range") }
         request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("*/*", forHTTPHeaderField: "Accept")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         guard let (bytes, response) = try? await probeSession.bytes(for: request),
               let http = response as? HTTPURLResponse else { return .unknown }
         guard (200...299).contains(http.statusCode) else {
@@ -348,6 +358,7 @@ struct CustomUnblockSource: UnblockSource {
                 if header.count == 42 { break }
             }
         } catch { return .unknown }
+        guard !header.isEmpty else { return .unknown }
         let total: Double?
         if http.statusCode == 206,
            let range = http.value(forHTTPHeaderField: "Content-Range"),

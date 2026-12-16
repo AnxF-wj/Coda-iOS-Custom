@@ -835,10 +835,8 @@ final class PlayerService: ObservableObject {
             ToastCenter.shared.show(String(localized: "切换音源需要联网"))
             return
         }
-        guard engine.hasCurrentItem, !isBuffering else {
-            ToastCenter.shared.show(String(localized: "正在缓冲，稍后再切换音源"))
-            return
-        }
+        // Buffering is not a reason to refuse: resolving takes a moment anyway,
+        // and the replacement stream replaces whatever the old one was doing.
         let tier = SettingsManager.shared.preferredPlaybackQuality
         let generation = resolveGeneration
         let scope = offlineAccountScope
@@ -878,7 +876,7 @@ final class PlayerService: ObservableObject {
             return
         }
 
-        let position = livePlaybackTime
+        let position = engine.hasCurrentItem ? livePlaybackTime : progress
         let previousURL = engine.sourceURL
         let previous = (
             quality: servedQuality, qishui: servedQishuiQualityOption, bitrate: reportingBitrate,

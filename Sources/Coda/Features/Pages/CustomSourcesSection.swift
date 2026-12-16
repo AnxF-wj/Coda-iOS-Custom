@@ -11,6 +11,14 @@ final class CustomSourcesPresentation: ObservableObject {
     @Published var importError: String?
     @Published var pendingDeletion: CustomSource?
 
+    // Batch import sheet
+    @Published var showsBatchImport = false
+    @Published var batchText = ""
+    @Published var isBatchImporting = false
+    @Published var batchProgress: (done: Int, total: Int, current: String)?
+    @Published var batchSummary: String?
+    @Published var batchFailures: [BatchFailureInfo] = []
+
     /// Every file stays pickable (`.item`): scripts arrive with any extension
     /// or type the providing app gave them, and the store checks the content.
     static let scriptContentTypes: [UTType] = [.item, .data, .javaScript, .plainText]
@@ -118,6 +126,64 @@ final class CustomSourcesPresentation: ObservableObject {
             guard !result.failures.isEmpty else { return }
             importError = String(localized: "\(result.failures.count) 个音源更新失败：") + "\n"
                 + result.failures.map { "\($0.name)：\($0.message)" }.joined(separator: "\n")
+        }
+    }
+
+    // MARK: - Batch import
+
+    func openBatchImport() {
+        batchText = ""
+        batchSummary = nil
+        batchFailures = []
+        batchProgress = nil
+        showsBatchImport = true
+    }
+
+    func runBatchImport(_ text: String) {
+        startBatch(text)
+    }
+
+    func importCatalog(_ urls: [String]) {
+        startBatch(urls.joined(separator: "\n"))
+    }
+
+    private func startBatch(_ text: String) {
+        guard !isBatchImporting else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            batchFailures = []
+            batchSummary = String(localized: "请先粘贴链接、脚本或导出内容")
+            return
+        }
+        isBatchImporting = true
+        batchFailures = []
+        batchSummary = nil
+        batchProgress = (0, 0, "")
+        Task { @MainActor in
+            defer {
+                isBatchImporting = false
+                batchProgress = nil
+            }
+            do {
+                let result = try await CustomSourceStore.shared.importBatch(trimmed) { [weak self] done, total, current in
+                    self?.batchProgress = (done, total, current)
+                }
+                batchFailures = result.failures
+                var parts: [String] = []
+                if result.added > 0 { parts.append(String(localized: "新增 \(result.added) 个")) }
+                if result.replaced > 0 { parts.append(String(localized: "更新 \(result.replaced) 个")) }
+                if !result.failures.isEmpty { parts.append(String(localized: "失败 \(result.failures.count) 个")) }
+                let summary = parts.isEmpty ? String(localized: "没有导入任何音源")
+                    : String(localized: "导入完成：") + parts.joined(separator: "，")
+                batchSummary = summary
+                if result.succeeded > 0 {
+                    batchText = ""
+                    ToastCenter.shared.show(summary)
+                }
+            } catch {
+                batchSummary = String(localized: "导入失败")
+                batchFailures = [BatchFailureInfo(name: String(localized: "导入"), reason: error.localizedDescription)]
+            }
         }
     }
 
@@ -258,6 +324,12 @@ struct CustomSourcesSection: View {
                 actionLabel("从链接导入", systemImage: "link.badge.plus")
             }
             .modifier(AccountActionStyle())
+            Button {
+                presentation.openBatchImport()
+            } label: {
+                actionLabel("批量导入 / 推荐音源", systemImage: "square.stack.3d.up")
+            }
+            .modifier(AccountActionStyle())
             Button { presentation.exportToClipboard() } label: {
                 actionLabel("导出音源到剪贴板", systemImage: "square.and.arrow.up")
             }
@@ -286,7 +358,7 @@ struct CustomSourcesSection: View {
                     Text("推荐音源：\(summary)，播放时会优先尝试")
                         .foregroundStyle(Theme.accent)
                 }
-                Text("Coda 不提供、也不推荐任何音源，导入的脚本及其访问的服务由你自行选择并承担责任，请遵守所在地法律法规。从链接导入的音源可点行尾按钮重新下载最新版本。")
+                Text("Coda 不提供、也不推荐任何音源，导入的脚本及其访问的服务由你自行选择并承担责任，请遵守所在地法律法规。在线音源会记住发布链接，可点行尾按钮或「在线更新音源」重新下载最新版本；「批量导入 / 推荐音源」可一次粘贴多个链接、清单或脚本。")
             }
         }
         .disabled(presentation.isImporting)
@@ -631,6 +703,9 @@ struct CustomSourcesPresenter: ViewModifier {
                 Button("取消", role: .cancel) {}
             } message: { source in
                 Text("将删除「\(source.name)」，之后需要重新导入才能使用。")
+            }
+            .sheet(isPresented: $presentation.showsBatchImport) {
+                BatchImportSheet(presentation: presentation)
             }
     }
 }
