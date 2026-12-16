@@ -131,6 +131,14 @@ final class CustomSourceStore: ObservableObject {
     private var runtimes: [String: LXScriptRuntime] = [:]
     /// Finishes only once the runtime is registered, so every waiter can use it.
     private var loading: [String: (token: UUID, task: Task<LXScriptRuntime.Capabilities, Error>)] = [:]
+
+    /// Evaluating an obfuscated script can hold tens of megabytes in
+    /// JavaScriptCore. Loading every imported source at once (or four batched
+    /// reloads at once) exhausted memory and got the app killed by the system.
+    /// Scripts are evaluated at most two at a time; the rest wait in FIFO order.
+    private static let maxConcurrentLoads = 2
+    private var activeLoads = 0
+    private var loadWaiters: [(token: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
     private let fileURL: URL
 
     init(fileURL: URL = CodaDirectories.applicationSupport("CustomSources").appendingPathComponent("sources.json")) {
@@ -594,10 +602,13 @@ final class CustomSourceStore: ObservableObject {
 
     // MARK: - Online update
 
-    /// Re-downloads one link-imported source and reloads it. Throws when the
-    /// source is local, the download fails, or the fetched text is not a script.
+    /// Re-downloads a source and reloads it. Throws when the source is local,
+    /// the download fails, or the fetched text is not a script.
+    /// `eagerLoad` is false for bulk updates: the new script is stored and
+    /// loaded the next time it is needed (playback or latency check), so a
+    /// batch update does not evaluate every script it just downloaded.
     @discardableResult
-    func update(_ id: String) async throws -> UpdateOutcome {
+    func update(_ id: String, eagerLoad: Bool = true) async throws -> UpdateOutcome {
         guard let source = sources.first(where: { $0.id == id }) else { throw ImportError.notScript }
         guard let address = source.sourceURL?.trimmingCharacters(in: .whitespacesAndNewlines), !address.isEmpty else {
             throw ImportError.missingLink
@@ -622,17 +633,22 @@ final class CustomSourceStore: ObservableObject {
                 if sources[index].sourceURL != canonicalAddress { sources[index].sourceURL = canonicalAddress }
                 save()
             }
-            await reload(id)
+            if eagerLoad { await reload(id) }
             return .unchanged
         }
         let updated = try upsert(script: text, fallbackName: source.name, sourceURL: canonicalAddress,
                                  isEnabled: source.isEnabled, reusingID: id).source
-        _ = try? await capabilities(of: updated.id)
+        if eagerLoad {
+            _ = try? await capabilities(of: updated.id)
+        } else {
+            statuses[updated.id] = .idle
+        }
         return .updated(from: source.version, to: updated.version)
     }
 
-    /// Re-downloads every link-imported source, a few at a time. Local scripts
-    /// are skipped; one failure does not stop the rest.
+    /// Re-downloads every link-imported source, two at a time. Local scripts
+    /// are skipped; one failure does not stop the rest. Scripts are not
+    /// evaluated here, keeping memory flat even with dozens of sources.
     func updateAll() async -> (updated: Int, unchanged: Int, failures: [(name: String, message: String)]) {
         guard !isUpdatingAll else { return (0, 0, []) }
         isUpdatingAll = true
@@ -644,14 +660,14 @@ final class CustomSourceStore: ObservableObject {
         var index = 0
         while index < remote.count {
             try? Task.checkCancellation()
-            let end = min(index + 4, remote.count)
+            let end = min(index + 2, remote.count)
             let chunk = Array(remote[index..<end])
             let outcomes = await withTaskGroup(of: (String, Result<UpdateOutcome, BatchFailureInfo>).self) { group in
                 for source in chunk {
                     let id = source.id
                     let name = source.name
                     group.addTask { @MainActor in
-                        do { return (name, .success(try await self.update(id))) }
+                        do { return (name, .success(try await self.update(id, eagerLoad: false))) }
                         catch { return (name, .failure(BatchFailureInfo(name: name, reason: error.localizedDescription))) }
                     }
                 }
@@ -715,10 +731,16 @@ final class CustomSourceStore: ObservableObject {
         _ = try? await capabilities(of: id)
     }
 
-    /// Loads every enabled script so the settings page can show what each offers.
+    /// Warms up only the first couple of enabled scripts; every other script
+    /// is loaded on demand (playback, latency check or the row's context menu).
+    /// Eagerly evaluating all of them at once is what exhausted memory when
+    /// many recommended sources had been batch-imported.
     func loadEnabled() async {
+        let pending = enabledSources.filter { runtimes[$0.id] == nil && loading[$0.id] == nil }
+        guard !pending.isEmpty else { return }
+        let warmup = pending.prefix(2)
         await withTaskGroup(of: Void.self) { group in
-            for source in enabledSources where runtimes[source.id] == nil && loading[source.id] == nil {
+            for source in warmup {
                 group.addTask { _ = try? await self.capabilities(of: source.id) }
             }
         }
@@ -782,8 +804,60 @@ final class CustomSourceStore: ObservableObject {
         return try await task.value
     }
 
+    // MARK: - Load slot gate
+
+    /// FIFO limit for concurrent script evaluations. Runs on the main actor,
+    /// like the store, so no extra locking is needed.
+    private func acquireLoadSlot() async -> Bool {
+        if Task.isCancelled { return false }
+        if activeLoads < Self.maxConcurrentLoads {
+            activeLoads += 1
+            return true
+        }
+        let token = UUID()
+        let granted = await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                loadWaiters.append((token, continuation))
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.cancelLoadWaiter(token) }
+        }
+        if granted {
+            if Task.isCancelled {
+                releaseLoadSlot()
+                return false
+            }
+            return true
+        }
+        return false
+    }
+
+    private func releaseLoadSlot() {
+        activeLoads = max(0, activeLoads - 1)
+        while activeLoads < Self.maxConcurrentLoads, !loadWaiters.isEmpty {
+            let waiter = loadWaiters.removeFirst()
+            activeLoads += 1
+            waiter.continuation.resume(returning: true)
+        }
+    }
+
+    private func cancelLoadWaiter(_ token: UUID) {
+        guard let index = loadWaiters.firstIndex(where: { $0.token == token }) else { return }
+        let waiter = loadWaiters.remove(at: index)
+        waiter.continuation.resume(returning: false)
+    }
+
     private func load(_ source: CustomSource, into runtime: LXScriptRuntime, token: UUID) async throws -> LXScriptRuntime.Capabilities {
         let id = source.id
+        guard await acquireLoadSlot() else {
+            runtime.close()
+            if loading[id]?.token == token {
+                loading[id] = nil
+                statuses[id] = .idle
+            }
+            throw CancellationError()
+        }
+        defer { releaseLoadSlot() }
         do {
             let capabilities = try await runtime.load(script: source.script, info: source.info)
             // A newer import, reload or removal replaced this load while it ran.
@@ -800,9 +874,15 @@ final class CustomSourceStore: ObservableObject {
             runtime.close()
             if loading[id]?.token == token {
                 loading[id] = nil
-                statuses[id] = .failed(error.localizedDescription)
+                if error is CancellationError || Task.isCancelled {
+                    statuses[id] = .idle
+                } else {
+                    statuses[id] = .failed(error.localizedDescription)
+                }
             }
-            Self.log.error("load script=\(source.name, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+            if !(error is CancellationError) && !Task.isCancelled {
+                Self.log.error("load script=\(source.name, privacy: .public) error=\(error.localizedDescription, privacy: .public)")
+            }
             throw error
         }
     }

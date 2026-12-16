@@ -76,32 +76,37 @@ final class LXScriptRuntime: @unchecked Sendable {
     func load(script: String, info: [String: String]) async throws -> Capabilities {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Capabilities, Error>) in
             queue.async { [self] in
-                guard let context = JSContext(virtualMachine: JSVirtualMachine()) else {
-                    continuation.resume(throwing: RuntimeError.unavailable)
-                    return
-                }
-                context.name = "Coda custom source: \(name)"
-                context.exceptionHandler = { [name, weak context] _, exception in
-                    // Keep it readable through `context.exception`, like the default handler.
-                    context?.exception = exception
-                    Self.log.error("script=\(name, privacy: .public) exception=\(exception?.toString() ?? "", privacy: .public)")
-                }
-                self.context = context
-                initContinuation = continuation
-                installHost(in: context)
-                context.evaluateScript(LXHostPreload.script)
-                context.objectForKeyedSubscript("__coda_setup__")?.call(withArguments: [key, info])
-                if let error = takeException(context) {
-                    finishInit(.failure(RuntimeError.script(String(localized: "运行环境初始化失败：\(error)"))))
-                    return
-                }
-                context.evaluateScript(script)
-                if let error = takeException(context) {
-                    finishInit(.failure(RuntimeError.script(String(localized: "脚本错误：\(error)"))))
-                    return
-                }
-                queue.asyncAfter(deadline: .now() + Self.initTimeout) { [weak self] in
-                    self?.finishInit(.failure(RuntimeError.initTimedOut))
+                // Compiling large obfuscated scripts creates many temporary
+                // JavaScriptCore wrapper objects; draining them promptly keeps
+                // the peak footprint lower when several sources load together.
+                autoreleasepool {
+                    guard let context = JSContext(virtualMachine: JSVirtualMachine()) else {
+                        continuation.resume(throwing: RuntimeError.unavailable)
+                        return
+                    }
+                    context.name = "Coda custom source: \(name)"
+                    context.exceptionHandler = { [name, weak context] _, exception in
+                        // Keep it readable through `context.exception`, like the default handler.
+                        context?.exception = exception
+                        Self.log.error("script=\(name, privacy: .public) exception=\(exception?.toString() ?? "", privacy: .public)")
+                    }
+                    self.context = context
+                    initContinuation = continuation
+                    installHost(in: context)
+                    context.evaluateScript(LXHostPreload.script)
+                    context.objectForKeyedSubscript("__coda_setup__")?.call(withArguments: [key, info])
+                    if let error = takeException(context) {
+                        finishInit(.failure(RuntimeError.script(String(localized: "运行环境初始化失败：\(error)"))))
+                        return
+                    }
+                    context.evaluateScript(script)
+                    if let error = takeException(context) {
+                        finishInit(.failure(RuntimeError.script(String(localized: "脚本错误：\(error)"))))
+                        return
+                    }
+                    queue.asyncAfter(deadline: .now() + Self.initTimeout) { [weak self] in
+                        self?.finishInit(.failure(RuntimeError.initTimedOut))
+                    }
                 }
             }
         }
@@ -168,9 +173,11 @@ final class LXScriptRuntime: @unchecked Sendable {
         guard let context, !isClosed,
               let function = context.objectForKeyedSubscript("__coda_native__"), !function.isUndefined,
               let json = Self.json(payload) else { return }
-        function.call(withArguments: [key, action, json])
-        if let error = takeException(context) {
-            Self.log.error("script=\(self.name, privacy: .public) callback=\(action, privacy: .public) error=\(error, privacy: .public)")
+        autoreleasepool {
+            function.call(withArguments: [key, action, json])
+            if let error = takeException(context) {
+                Self.log.error("script=\(self.name, privacy: .public) callback=\(action, privacy: .public) error=\(error, privacy: .public)")
+            }
         }
     }
 
