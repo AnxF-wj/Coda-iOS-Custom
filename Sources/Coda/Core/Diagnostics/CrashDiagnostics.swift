@@ -47,9 +47,7 @@ public enum CrashDiagnostics {
         traceBytes = 0
 
         NSSetUncaughtExceptionHandler { exception in
-            let text = "name=\(exception.name.rawValue)\nreason=\(exception.reason ?? "")\n"
-                + exception.callStackSymbols.joined(separator: "\n") + "\n"
-            try? text.write(to: crashURL, atomically: true, encoding: .utf8)
+            CrashDiagnostics.recordException(exception)
         }
         for sig in [SIGABRT, SIGILL, SIGSEGV, SIGBUS, SIGTRAP, SIGFPE] {
             signal(sig) { received in
@@ -60,6 +58,12 @@ public enum CrashDiagnostics {
         }
         installLifecycle()
         trace("session:start")
+    }
+
+    private static func recordException(_ exception: NSException) {
+        let text = "name=\(exception.name.rawValue)\nreason=\(exception.reason ?? "")\n"
+            + exception.callStackSymbols.joined(separator: "\n") + "\n"
+        try? text.write(to: crashURL, atomically: true, encoding: .utf8)
     }
 
     private static func recordSignal(_ sig: Int32) {
