@@ -688,10 +688,11 @@ struct AccountDetailsView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
-            ViewThatFits(in: .horizontal) {
+            CompatViewThatFits(in: .horizontal) {
                 HStack(spacing: Theme.Spacing.small) {
                     listeningStatistics
                 }
+            } second: {
                 VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                     listeningStatistics
                 }
@@ -794,13 +795,14 @@ struct AccountDetailsView: View {
     }
 
     private var rankingHeader: some View {
-        ViewThatFits(in: .horizontal) {
+        CompatViewThatFits(in: .horizontal) {
             HStack(spacing: Theme.Spacing.component) {
                 SectionHeader(title: "听歌排行", action: accountModuleAction(.playRanking))
                     .fixedSize(horizontal: true, vertical: false)
                 Spacer(minLength: 0)
                 rankingPeriodPicker
             }
+        } second: {
             VStack(alignment: .leading, spacing: Theme.Spacing.control) {
                 SectionHeader(title: "听歌排行", action: accountModuleAction(.playRanking))
                 rankingPeriodPicker

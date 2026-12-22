@@ -87,13 +87,23 @@ private struct AppNavigationBarBackground: ViewModifier {
     #if os(macOS)
     @ObservedObject private var player = PlayerChromeState.shared
     #endif
+    @ViewBuilder
     func body(content: Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 16.0, *) {
+            titleTracking(content)
+                .toolbarRole(.navigationStack)
+                .toolbar(phoneLayout.isEnabled ? .visible : .hidden, for: .navigationBar)
+                .modifier(PhoneNavigationGlass(backgroundColor: pageBackground))
+                .onPreferenceChange(AppPageBackgroundKey.self) { pageBackground = $0 }
+        } else {
+            titleTracking(content)
+                .navigationBarHidden(!phoneLayout.isEnabled)
+                .modifier(PhoneNavigationGlass(backgroundColor: pageBackground))
+                .onPreferenceChange(AppPageBackgroundKey.self) { pageBackground = $0 }
+        }
+        #else
         titleTracking(content)
-            #if os(iOS)
-            .toolbarRole(.navigationStack)
-            .toolbar(phoneLayout.isEnabled ? .visible : .hidden, for: .navigationBar)
-            .modifier(PhoneNavigationGlass(backgroundColor: pageBackground))
-            #else
             // MainWindowConfigurator controls NSToolbar visibility. Hiding the
             // SwiftUI window toolbar also removes the native window buttons
             // from a hidden-titlebar window on current macOS releases.
@@ -106,8 +116,8 @@ private struct AppNavigationBarBackground: ViewModifier {
                     }
                 }
             }
-            #endif
             .onPreferenceChange(AppPageBackgroundKey.self) { pageBackground = $0 }
+        #endif
     }
 
     private func titleTracking(_ content: Content) -> some View {

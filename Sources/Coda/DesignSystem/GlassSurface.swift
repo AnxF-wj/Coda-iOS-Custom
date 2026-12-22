@@ -135,7 +135,7 @@ struct LegacyGlassSurface<S: Shape>: ViewModifier {
                 LegacyGlassBackground(shape: shape, light: light, glow: glow)
                     .animation(.easeOut(duration: 0.18), value: glow)
             }
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+            .compatGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
             .modifier(PressDeformation(active: respondsToPress && !reduceMotion, pressed: pressed, stretch: stretch))
             #if os(macOS)
             .onContinuousHover { phase in

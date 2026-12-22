@@ -43,7 +43,7 @@ final class FilePicker: ObservableObject {
         // Let the picker finish dismissing first: an alert presented while it
         // is still on screen is dropped, leaving the pick with no feedback.
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(400))
+            try? await Task.compatSleep(for: .milliseconds(400))
             request.completion(result)
         }
     }

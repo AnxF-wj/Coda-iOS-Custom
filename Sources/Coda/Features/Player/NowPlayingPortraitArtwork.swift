@@ -58,11 +58,11 @@ struct NowPlayingPortraitArtwork: View {
         await Task.yield()
         guard !Task.isCancelled else { return }
         withAnimation(.easeOut(duration: 0.17)) { bounceScale = 1.055 }
-        do { try await Task.sleep(for: .milliseconds(170)) }
+        do { try await Task.compatSleep(for: .milliseconds(170)) }
         catch { return }
         guard !Task.isCancelled else { return }
         if #available(iOS 17, *) {
-            withAnimation(.spring(duration: 0.42, bounce: 0.24)) { bounceScale = 1 }
+            withAnimation(.compatSpring(duration: 0.42, bounce: 0.24)) { bounceScale = 1 }
         } else {
             // iOS 16 has no duration/bounce spring API.
             withAnimation(.spring(response: 0.42, dampingFraction: 0.76)) { bounceScale = 1 }

@@ -56,7 +56,7 @@ private struct ExploreCategoryShelf: View {
                     .frame(maxWidth: .infinity, minHeight: 120)
             } else {
                 HomeCoverShelf(items: model.playlists, loading: pageLoading, cardWidth: cardWidth) { playlist in
-                    NavigationLink(value: Destination.playlist(playlist.id)) {
+                    NavLink(value: Destination.playlist(playlist.id)) {
                         PlaylistCoverCard(playlist: playlist, size: cardWidth,
                                           cornerRadius: HomeLayout.coverCornerRadius) {
                             Task { await play(playlist) }
@@ -102,7 +102,7 @@ struct ExploreCategoryView: View {
                 }
                 CardGrid {
                     ForEach(Array(model.playlists.enumerated()), id: \.element.id) { index, playlist in
-                        NavigationLink(value: Destination.playlist(playlist.id)) {
+                        NavLink(value: Destination.playlist(playlist.id)) {
                             PlaylistCoverCard(playlist: playlist) {
                                 Task { await ExplorePlayback.play(playlist) }
                             }

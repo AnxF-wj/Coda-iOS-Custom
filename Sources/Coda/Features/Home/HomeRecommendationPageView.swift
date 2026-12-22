@@ -65,7 +65,7 @@ struct HomeRecommendationPageView: View {
                     case .playlists(let playlists):
                         CardGrid {
                             ForEach(playlists) { playlist in
-                                NavigationLink(value: Destination.playlist(playlist.id)) {
+                                NavLink(value: Destination.playlist(playlist.id)) {
                                     PlaylistCoverCard(playlist: playlist, subtitle: page == .discovery(.radios)
                                         ? playlist.copywriter ?? playlist.creator?.nickname : nil)
                                 }

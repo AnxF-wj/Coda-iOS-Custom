@@ -573,19 +573,21 @@ final class BodianMusicAPI {
     }
 
     nonisolated static func lyricResponse(_ content: String) -> LyricResponse {
-        let factors = content.firstMatch(of: #/\[kuwo:([0-7]+)\]/#).flatMap { Int($0.output.1, radix: 8) } ?? 11
+        let factors = CompatRegex.firstMatch(#"\[kuwo:([0-7]+)\]"#, in: content)
+            .flatMap { $0[1] }.flatMap { Int($0, radix: 8) } ?? 11
         var lrc: [String] = [], translation: [String] = [], yrc: [String] = []
         var seenTimes = Set<Int>()
         var wordTiming = true
         for raw in content.components(separatedBy: .newlines) {
             let line = raw.trimmingCharacters(in: .whitespaces)
-            guard let head = line.firstMatch(of: #/^\[(\d+):(\d+(?:\.\d+)?)\]/#),
-                  let minutes = Int(head.output.1), let seconds = Double(head.output.2) else { continue }
+            guard let head = CompatRegex.firstMatch(#"^\[(\d+):(\d+(?:\.\d+)?)\]"#, in: line),
+                  let minutesText = head[1], let secondsText = head[2],
+                  let minutes = Int(minutesText), let seconds = Double(secondsText) else { continue }
             let start = minutes * 60_000 + Int((seconds * 1000).rounded())
             let body = String(line[head.range.upperBound...])
-            let words = body.matches(of: #/<(-?\d+),(-?\d+)>([^<]*)/#)
-            let plain = words.isEmpty ? body : words.map { String($0.output.3) }.joined()
-            let stamp = String(line[head.range])
+            let words = CompatRegex.matches(#"<(-?\d+),(-?\d+)>([^<]*)"#, in: body)
+            let plain = words.isEmpty ? body : words.map { $0[3] ?? "" }.joined()
+            let stamp = head.text
             // A repeated timestamp carries that line's translation.
             if !seenTimes.insert(start).inserted {
                 if !plain.trimmingCharacters(in: .whitespaces).isEmpty { translation.append(stamp + plain) }
@@ -596,9 +598,10 @@ final class BodianMusicAPI {
             var timed: [String] = []
             var end = start
             for word in words {
-                guard let a = Int(word.output.1), let b = Int(word.output.2),
+                guard let aText = word[1], let bText = word[2],
+                      let a = Int(aText), let b = Int(bText),
                       let timing = decodeWordTiming(a, b, factors: factors) else { wordTiming = false; break }
-                timed.append("(\(start + timing.start),\(timing.duration),0)\(word.output.3)")
+                timed.append("(\(start + timing.start),\(timing.duration),0)\(word[3] ?? "")")
                 end = max(end, start + timing.start + timing.duration)
             }
             if wordTiming, !timed.isEmpty { yrc.append("[\(start),\(end - start)]\(timed.joined())") }
@@ -642,7 +645,7 @@ final class BodianMusicAPI {
     nonisolated static func coverURL(_ value: Any?) -> URL? {
         var text = string(value)
         guard !text.isEmpty else { return nil }
-        if text.hasPrefix("http://"), text.firstMatch(of: #/^http://[\w-]+\.kuwo\.cn//#) != nil {
+        if text.hasPrefix("http://"), CompatRegex.firstMatch(#"^http://[\w-]+\.kuwo\.cn/"#, in: text) != nil {
             text = "https://" + text.dropFirst("http://".count)
         }
         return URL(string: text)

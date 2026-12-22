@@ -480,7 +480,16 @@ struct MusicLibraryHeaderLayout<Eyebrow: View, Metadata: View, Actions: View>: V
                     actions()
                 }
             } else {
+                #if os(iOS)
+                if #available(iOS 16.0, *) {
+                    PlaylistActionLayout(spacing: Theme.Spacing.small) { actions() }
+                } else {
+                    HStack(spacing: Theme.Spacing.small) { actions() }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                #else
                 PlaylistActionLayout(spacing: Theme.Spacing.small) { actions() }
+                #endif
             }
         }
         .font(Theme.Typography.body.weight(.semibold))

@@ -461,7 +461,7 @@ final class PlayerService: ObservableObject {
         // Match the iPad sampler without increasing AutoMix planning work.
         lyricsClockSampling = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(33)) }
+                do { try await Task.compatSleep(for: .milliseconds(33)) }
                 catch { return }
                 self?.sampleLyricsClock()
             }
@@ -708,10 +708,10 @@ final class PlayerService: ObservableObject {
             while ContinuousClock.now < deadline {
                 guard !Task.isCancelled, let self else { return }
                 if self.deckLoaded, !self.isBuffering, !self.isScrubbing { break }
-                try? await Task.sleep(for: .milliseconds(50))
+                try? await Task.compatSleep(for: .milliseconds(50))
             }
             for (index, delay) in [0, 400, 1200, 3000].enumerated() {
-                if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
+                if delay > 0 { try? await Task.compatSleep(for: .milliseconds(delay)) }
                 guard !Task.isCancelled, let self else { return }
                 self.resyncLyricsToPlayback(force: index == 0)
             }

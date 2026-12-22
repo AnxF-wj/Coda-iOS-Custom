@@ -16,12 +16,6 @@ struct SettingsView: View {
     @State private var editMode: EditMode = .inactive
     #endif
 
-    /// iPhone presents settings in a sheet with its own stack; Mac and iPad
-    /// show them in the main content column and push shared destinations.
-    private enum SettingsPage: Hashable {
-        case licenses
-    }
-
     private var usesMainColumn: Bool {
         #if os(iOS)
         UIDevice.current.userInterfaceIdiom == .pad
@@ -91,7 +85,7 @@ struct SettingsView: View {
 
                 #if os(macOS)
                 Section("通用") {
-                    NavigationLink(value: Destination.shortcuts) {
+                    NavLink(value: Destination.shortcuts) {
                         Label("快捷键", systemImage: "keyboard")
                     }
                     .pageFormNavigationRow()
@@ -100,11 +94,7 @@ struct SettingsView: View {
 
                 if account.provider == .netease { SyncSettingsSection() }
 
-                if usesMainColumn {
-                    AboutSections(licensesRoute: Destination.openSourceLicenses, showsDisclaimer: $showsDisclaimer)
-                } else {
-                    AboutSections(licensesRoute: SettingsPage.licenses, showsDisclaimer: $showsDisclaimer)
-                }
+                AboutSections(showsDisclaimer: $showsDisclaimer)
             }
             .pageFormRows()
         }
@@ -121,12 +111,6 @@ struct SettingsView: View {
         .storageSpaceHost(model: storageModel, pendingDeletion: $pendingStorageDeletion,
                           automaticLimitMB: $automaticCacheLimitMB)
         .sheet(isPresented: $showsDisclaimer) { DisclaimerView() }
-        .navigationDestination(for: SettingsPage.self) { page in
-            switch page {
-            case .licenses:
-                OpenSourceLicensesView()
-            }
-        }
     }
 
 }

@@ -65,7 +65,7 @@ private struct LyricsScrollTracking: ViewModifier {
     private func scheduleResume() {
         resumeTask?.cancel()
         resumeTask = Task { @MainActor in
-            try? await Task.sleep(for: Self.holdDuration)
+            try? await Task.compatSleep(for: Self.holdDuration)
             guard !Task.isCancelled else { return }
             guard isUserScrolling else { return }
             isUserScrolling = false

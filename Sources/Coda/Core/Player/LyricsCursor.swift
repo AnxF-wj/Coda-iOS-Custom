@@ -105,7 +105,7 @@ final class LyricsCursor: ObservableObject {
                     await Task.yield()
                     continue
                 }
-                do { try await Task.sleep(for: .seconds(remaining)) }
+                do { try await Task.compatSleep(for: .seconds(remaining)) }
                 catch { return }
             }
         }

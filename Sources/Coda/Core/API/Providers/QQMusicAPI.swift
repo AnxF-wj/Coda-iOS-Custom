@@ -2395,7 +2395,7 @@ final class QQMusicAPI {
 
         // Verify by both identifiers and display the canonical name from the owned list.
         for delay in [0, 250, 750] {
-            if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
+            if delay > 0 { try await Task.compatSleep(for: .milliseconds(delay)) }
             let rows = try? await ownedPlaylistRows(credential: credential)
             try Task.checkCancellation()
             guard currentAuth.collectionCredential?.matchesLogin(credential) == true else { throw CancellationError() }
@@ -2622,7 +2622,7 @@ final class QQMusicAPI {
 
     private func confirmCollection(_ target: Bool, state: () async throws -> Bool) async throws {
         for delay in [0, 250, 750] {
-            if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
+            if delay > 0 { try await Task.compatSleep(for: .milliseconds(delay)) }
             do {
                 if try await state() == target { return }
             } catch is CancellationError { throw CancellationError() }

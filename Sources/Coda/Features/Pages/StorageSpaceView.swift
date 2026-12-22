@@ -16,12 +16,13 @@ struct StorageSpaceSections: View {
             Section {
                 VStack(alignment: .leading, spacing: Theme.Spacing.control) {
                     if let capacity = model.snapshot?.device {
-                        ViewThatFits(in: .horizontal) {
+                        CompatViewThatFits(in: .horizontal) {
                             HStack(alignment: .firstTextBaseline) {
                                 Text(deviceName).font(Theme.Typography.cardTitle)
                                 Spacer()
                                 capacityText(capacity)
                             }
+                        } second: {
                             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                                 Text(deviceName).font(Theme.Typography.cardTitle)
                                 capacityText(capacity)
@@ -36,7 +37,7 @@ struct StorageSpaceSections: View {
                 }
                 .padding(.vertical, Theme.Spacing.tight)
 
-                LabeledContent {
+                CompatLabeledContent {
                     Text(model.snapshot.map { format($0.appBytes) } ?? "—")
                         .font(Theme.Typography.body.weight(.semibold)).monospacedDigit()
                 } label: {
@@ -62,7 +63,7 @@ struct StorageSpaceSections: View {
                 }
 
                 #if os(macOS)
-                LabeledContent {
+                CompatLabeledContent {
                     Picker("歌曲缓存上限", selection: $settings.audioCacheLimit) {
                         Text("512 MB").tag(Int64(512) << 20)
                         Text("2 GB").tag(Int64(2) << 30)

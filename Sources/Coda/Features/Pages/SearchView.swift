@@ -299,7 +299,7 @@ struct SearchView: View {
             let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard provider.supports(.searchSuggestions) else { return }
             do {
-                try await Task.sleep(for: .milliseconds(250))
+                try await Task.compatSleep(for: .milliseconds(250))
                 let items = try await SearchKeywords.load(provider: provider, keyword: keyword)
                 guard !Task.isCancelled, keyword == searchText.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
                 searchKeywords = Array(items.filter { $0 != keyword }.prefix(8))
@@ -572,7 +572,7 @@ struct SearchView: View {
         ForEach(Array(items)) { artist in
             // Use the shared route so pushed pages receive iPad clearance,
             // the back row, and navigation-path lifecycle handling.
-            NavigationLink(value: Destination.artist(artist.id)) {
+            NavLink(value: Destination.artist(artist.id)) {
                 VStack(spacing: Theme.Spacing.small) {
                     CachedAsyncImage(url: artist.picUrl?.resizedImageURL(256))
                         .frame(width: 128, height: 128)
@@ -590,7 +590,7 @@ struct SearchView: View {
 
     private func albumCards(_ items: some Collection<AlbumSummary>) -> some View {
         ForEach(Array(items)) { album in
-            NavigationLink(value: Destination.album(album.id)) {
+            NavLink(value: Destination.album(album.id)) {
                 CoverCardBody(
                     coverURL: album.picUrl?.resizedImageURL(384),
                     title: album.name,
@@ -603,7 +603,7 @@ struct SearchView: View {
 
     private func playlistCards(_ items: some Collection<PlaylistSummary>) -> some View {
         ForEach(Array(items)) { playlist in
-            NavigationLink(value: Destination.playlist(playlist.id)) {
+            NavLink(value: Destination.playlist(playlist.id)) {
                 PlaylistCoverCard(playlist: playlist)
             }
             .buttonStyle(.plain)

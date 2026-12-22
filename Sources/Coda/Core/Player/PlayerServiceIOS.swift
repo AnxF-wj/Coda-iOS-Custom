@@ -355,7 +355,7 @@ final class PlayerService: ObservableObject {
 
         clockSampling = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(33))
+                try? await Task.compatSleep(for: .milliseconds(33))
                 guard !Task.isCancelled else { return }
                 self?.samplePlaybackClock()
             }
@@ -614,10 +614,10 @@ final class PlayerService: ObservableObject {
                 guard !Task.isCancelled, let self else { return }
                 if self.pendingSeek == nil, !self.isBuffering, !self.isScrubbing,
                    self.engine.currentPlaybackTime != nil { break }
-                try? await Task.sleep(for: .milliseconds(50))
+                try? await Task.compatSleep(for: .milliseconds(50))
             }
             for (index, delay) in [0, 400, 1200, 3000].enumerated() {
-                if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
+                if delay > 0 { try? await Task.compatSleep(for: .milliseconds(delay)) }
                 guard !Task.isCancelled, let self else { return }
                 self.resyncLyricsToPlayback(force: index == 0)
             }

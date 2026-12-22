@@ -30,7 +30,7 @@ struct OnboardingView: View {
                     }
                 }
                 .padding(.top, 14)
-                .animation(.spring(duration: 0.3), value: index)
+                .animation(.compatSpring(duration: 0.3), value: index)
                 .accessibilityElement()
                 .accessibilityLabel("第 \(index + 1) 步，共 \(steps.count) 步")
             }
@@ -68,7 +68,7 @@ struct OnboardingView: View {
 
     private func advance() {
         if index + 1 < steps.count {
-            withAnimation(.spring(duration: 0.4)) { index += 1 }
+            withAnimation(.compatSpring(duration: 0.4)) { index += 1 }
         } else {
             onFinish()
         }

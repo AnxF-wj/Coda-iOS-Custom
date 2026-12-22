@@ -86,7 +86,7 @@ struct HomeDiscoverySections: View {
 
     private func playlistCard(_ playlist: PlaylistSummary, subtitle: String? = nil,
                               size: CGFloat = Theme.Layout.cardSize) -> some View {
-        NavigationLink(value: Destination.playlist(playlist.id)) {
+        NavLink(value: Destination.playlist(playlist.id)) {
             PlaylistCoverCard(playlist: playlist, subtitle: subtitle, size: size,
                               cornerRadius: HomeLayout.coverCornerRadius) {
                 Task { await play(playlist) }

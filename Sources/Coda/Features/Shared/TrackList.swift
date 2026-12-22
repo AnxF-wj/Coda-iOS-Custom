@@ -936,8 +936,8 @@ struct AddToPlaylistSheet: View {
     var body: some View {
         sheetContent
             #if os(iOS)
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
+            .compatMediumLargeDetents()
+            .compatVisibleDragIndicator()
             #endif
     }
 

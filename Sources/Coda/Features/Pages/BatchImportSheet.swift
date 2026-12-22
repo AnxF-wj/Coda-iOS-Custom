@@ -16,7 +16,7 @@ struct BatchImportSheet: View {
     @State private var catalogUpdated: String?
 
     var body: some View {
-        NavigationStack {
+        CompatNavigationStack {
             Form {
                 catalogSection
                 pasteSection
@@ -190,7 +190,7 @@ struct BatchImportSheet: View {
                 TextEditor(text: $presentation.batchText)
                     .font(Theme.Typography.secondary.monospaced())
                     .frame(minHeight: 132)
-                    .scrollContentBackground(.hidden)
+                    .compatScrollContentBackgroundHidden()
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
                     #endif

@@ -110,7 +110,7 @@ enum QQMusicAdditionalLogin {
             socket.resume()
             let reader = QQMusicQRSocket(socket: socket)
             let timeout = Task {
-                try await Task.sleep(for: .seconds(ttl))
+                try await Task.compatSleep(for: .seconds(ttl))
                 socket.cancel(with: .goingAway, reason: nil)
             }
             defer {
@@ -139,7 +139,7 @@ enum QQMusicAdditionalLogin {
                 try await socket.send(.data(QQMusicQRSocket.subscribe(id)))
                 let ping = Task {
                     while !Task.isCancelled {
-                        try await Task.sleep(for: .seconds(30))
+                        try await Task.compatSleep(for: .seconds(30))
                         try await socket.send(.data(Data([0xc0, 0])))
                     }
                 }

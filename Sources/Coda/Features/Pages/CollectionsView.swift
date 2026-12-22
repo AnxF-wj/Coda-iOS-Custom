@@ -54,7 +54,7 @@ struct CollectionsView: View {
                         } else {
                             CardGrid {
                                 ForEach(account.likedAlbums) { album in
-                                    NavigationLink(value: Destination.album(album.id)) {
+                                    NavLink(value: Destination.album(album.id)) {
                                         CoverCardBody(
                                             coverURL: album.picUrl?.resizedImageURL(384),
                                             title: album.name,
@@ -74,7 +74,7 @@ struct CollectionsView: View {
                         } else {
                             CardGrid(minWidth: 140, fixedColumnWidth: false) {
                                 ForEach(account.likedArtists) { artist in
-                                    NavigationLink(value: Destination.artist(artist.id)) {
+                                    NavLink(value: Destination.artist(artist.id)) {
                                         ProfileDetailArtistCardBody(artist: artist)
                                     }
                                     .buttonStyle(.interactiveCard)
@@ -152,20 +152,20 @@ struct LibrarySectionView: View {
                         switch section {
                         case .createdPlaylists, .subscribedPlaylists:
                             ForEach(playlists) { playlist in
-                                NavigationLink(value: Destination.playlist(playlist.id)) {
+                                NavLink(value: Destination.playlist(playlist.id)) {
                                     PlaylistCoverCard(playlist: playlist, subtitle: "\(playlist.trackCount) 首")
                                 }.buttonStyle(.interactiveCard)
                             }
                         case .albums:
                             ForEach(account.likedAlbums) { album in
-                                NavigationLink(value: Destination.album(album.id)) {
+                                NavLink(value: Destination.album(album.id)) {
                                     CoverCardBody(coverURL: album.picUrl?.resizedImageURL(384),
                                                   title: album.name, subtitle: album.artistName)
                                 }.buttonStyle(.interactiveCard)
                             }
                         case .artists:
                             ForEach(account.likedArtists) { artist in
-                                NavigationLink(value: Destination.artist(artist.id)) {
+                                NavLink(value: Destination.artist(artist.id)) {
                                     ProfileDetailArtistCardBody(artist: artist)
                                 }.buttonStyle(.interactiveCard)
                             }

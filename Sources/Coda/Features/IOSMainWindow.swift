@@ -878,8 +878,8 @@ public struct IOSMainWindow: View {
                 }
                 .padding(.top, 8)
             }
-            .animation(.spring(duration: 0.3), value: toasts.current)
-            .animation(.spring(duration: 0.35), value: player.hasCurrentTrack)
+            .animation(.compatSpring(duration: 0.3), value: toasts.current)
+            .animation(.compatSpring(duration: 0.35), value: player.hasCurrentTrack)
     }
 
     /// The player loads its own artwork; the shared copy serves the ambient background.
@@ -1102,7 +1102,7 @@ public struct IOSMainWindow: View {
         _ tab: IOSTab,
         @ViewBuilder _ content: () -> Content
     ) -> some View {
-        NavigationStack(path: binding(for: tab)) {
+        CompatNavigationStack(path: binding(for: tab)) {
             content().appDestinations()
         }
     }

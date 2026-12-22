@@ -530,7 +530,7 @@ private struct StandardHomeView: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.component) {
                 HStack(spacing: Theme.Spacing.component) {
                     if account.isLoggedIn {
-                        NavigationLink(value: Destination.daily) {
+                        NavLink(value: Destination.daily) {
                             FeatureCard(
                                 title: account.provider == .qq ? "每日 30 首" : "每日推荐",
                                 subtitle: "根据你的口味每天更新",
@@ -588,7 +588,7 @@ private struct StandardHomeView: View {
     }
 
     private func radarFeatureCard(_ radar: HomeViewModel.RadarPlaylist) -> some View {
-        NavigationLink(value: Destination.radarPlaylist(radar.id)) {
+        NavLink(value: Destination.radarPlaylist(radar.id)) {
             FeatureCard(
                 title: LocalizedStringKey(radar.title),
                 subtitle: LocalizedStringKey(radar.subtitle ?? "为你推荐的专属雷达"),
@@ -625,7 +625,7 @@ private struct StandardHomeView: View {
     // MARK: - Cards
 
     private func albumCard(_ album: AlbumSummary, size: CGFloat) -> some View {
-        NavigationLink(value: Destination.album(album.id)) {
+        NavLink(value: Destination.album(album.id)) {
             CoverCardBody(
                 coverURL: album.picUrl?.resizedImageURL(384),
                 title: album.name,
@@ -645,7 +645,7 @@ private struct StandardHomeView: View {
     }
 
     private func artistCard(_ artist: ArtistSummary) -> some View {
-        NavigationLink(value: Destination.artist(artist.id)) {
+        NavLink(value: Destination.artist(artist.id)) {
             VStack(spacing: Theme.Spacing.small) {
                 CachedAsyncImage(url: artist.picUrl?.resizedImageURL(256))
                     .frame(width: 128, height: 128)
@@ -819,7 +819,7 @@ struct CoverCardBody: View {
 
             Text(title)
                 .font(Theme.Typography.body.weight(.medium))
-                .lineLimit(2, reservesSpace: reservesTitleSpace)
+                .compatLineLimit(2, reservesSpace: reservesTitleSpace)
                 .fixedSize(horizontal: false, vertical: true)
                 .multilineTextAlignment(.leading)
                 .foregroundStyle(.primary)
@@ -878,7 +878,7 @@ struct HomeToplistsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
-            NavigationLink(value: Destination.toplists) {
+            NavLink(value: Destination.toplists) {
                 HStack(spacing: Theme.Spacing.small) {
                     Text("排行榜").font(Theme.Typography.sectionTitle.bold())
                     DisclosureChevron()

@@ -357,7 +357,7 @@ final class AccountStore: ObservableObject {
         qqRenewalTask = Task { [weak self] in
             let auth = QQMusicAuth.shared
             while !Task.isCancelled, let delay = auth.nextRenewalCheckDelay() {
-                try? await Task.sleep(for: .seconds(delay))
+                try? await Task.compatSleep(for: .seconds(delay))
                 guard !Task.isCancelled, let self, self.provider == .qq, auth.isLoggedIn else { return }
                 if await auth.refreshCredentialIfNeeded(), self.provider == .qq {
                     try? MusicAccountManager.shared.rememberCurrent()
@@ -474,7 +474,7 @@ final class ToastCenter: ObservableObject {
         dismissTask = Task {
             // Longer explanations stay long enough to be read.
             let lines = message.split(separator: "\n").count
-            try? await Task.sleep(for: .seconds(min(3 + 1.5 * Double(max(0, lines - 1)), 9)))
+            try? await Task.compatSleep(for: .seconds(min(3 + 1.5 * Double(max(0, lines - 1)), 9)))
             guard !Task.isCancelled else { return }
             current = nil
         }

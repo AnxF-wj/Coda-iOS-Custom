@@ -3,9 +3,9 @@ import SwiftUI
 /// Product information, updates, project links and notices, shown inline in
 /// Settings. `licensesRoute` is pushed on the hosting stack, which differs per
 /// platform; the disclaimer sheet is hosted on the Form by the caller.
-struct AboutSections<LicensesRoute: Hashable>: View {
-    let licensesRoute: LicensesRoute
+struct AboutSections: View {
     @Binding var showsDisclaimer: Bool
+    @Environment(\.openDestination) private var openDestination
     private let info = AppAboutInfo()
 
     var body: some View {
@@ -13,12 +13,12 @@ struct AboutSections<LicensesRoute: Hashable>: View {
             AboutHeader(info: info)
 
             Group {
-                LabeledContent { Text(info.version) } label: { Label("版本", systemImage: "number") }
-                LabeledContent { Text(info.build) } label: { Label("构建号", systemImage: "hammer") }
+                CompatLabeledContent { Text(info.version) } label: { Label("版本", systemImage: "number") }
+                CompatLabeledContent { Text(info.build) } label: { Label("构建号", systemImage: "hammer") }
                 if let commit = info.commit {
-                    LabeledContent { Text(commit) } label: { Label("提交", systemImage: "arrow.triangle.branch") }
+                    CompatLabeledContent { Text(commit) } label: { Label("提交", systemImage: "arrow.triangle.branch") }
                 }
-                LabeledContent { Text(info.developer) } label: { Label("开发者", systemImage: "person") }
+                CompatLabeledContent { Text(info.developer) } label: { Label("开发者", systemImage: "person") }
             }
             .textSelection(.enabled)
 
@@ -41,7 +41,9 @@ struct AboutSections<LicensesRoute: Hashable>: View {
                 AboutLinkRow(title: "版本发布", systemImage: "shippingbox", detail: nil, url: url)
             }
 
-            NavigationLink(value: licensesRoute) {
+            Button {
+                openDestination(.openSourceLicenses)
+            } label: {
                 Label("开源许可与致谢", systemImage: "doc.text")
             }
             .pageFormNavigationRow()
@@ -289,7 +291,7 @@ private struct LegalDocumentSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
+        CompatNavigationStack {
             ScrollView {
                 Text(verbatim: document.text ?? "")
                     .font(.system(.footnote, design: .monospaced))

@@ -43,12 +43,16 @@ private struct PageFormRows: ViewModifier {
 private struct PageFormStyleModifier: ViewModifier {
     func body(content: Content) -> some View {
         #if os(iOS)
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            content
-                .formStyle(.grouped)
-                .scrollContentBackground(.hidden)
+        if #available(iOS 16.0, *) {
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                content
+                    .formStyle(.grouped)
+                    .compatScrollContentBackgroundHidden()
+            } else {
+                content.formStyle(.grouped)
+            }
         } else {
-            content.formStyle(.grouped)
+            content
         }
         #else
         content.formStyle(PageGroupedFormStyle())

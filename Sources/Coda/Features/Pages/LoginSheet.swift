@@ -162,7 +162,7 @@ struct NeteaseLoginSheet: View {
 
                 var consecutiveErrors = 0
                 while !Task.isCancelled {
-                    try await Task.sleep(for: .seconds(1.2))
+                    try await Task.compatSleep(for: .seconds(1.2))
                     let check: NeteaseAPI.QRCheckResponse
                     do {
                         check = addsAccount

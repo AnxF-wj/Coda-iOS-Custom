@@ -1,11 +1,13 @@
 import SwiftUI
 
+@available(iOS 16.0, macOS 13.0, *)
 struct PlaylistSearchActionKey: LayoutValueKey {
     static let defaultValue = false
 }
 
 /// Fill one horizontal bar. Text controls share the available width while
 /// icon-only actions retain a compact hit target; search participates in the row.
+@available(iOS 16.0, macOS 13.0, *)
 struct PlaylistActionLayout: Layout {
     var spacing: CGFloat
 
@@ -193,7 +195,7 @@ struct PlaylistDetailView: View {
         .musicLibraryNavigationTitle(displayedDetail?.name ?? String(localized: "歌单"), enabled: true)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        .scrollDismissesKeyboard(.interactively)
+        .compatScrollDismissesKeyboardInteractively()
         #endif
     }
 
@@ -370,7 +372,7 @@ struct PlaylistDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             #if os(iOS)
-            .presentationDetents([.medium, .large])
+            .compatMediumLargeDetents()
             #endif
         }
         .accessibilityLabel("更多操作")

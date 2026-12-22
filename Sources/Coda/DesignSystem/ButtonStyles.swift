@@ -147,10 +147,12 @@ struct PlayerSymbolTransition: ViewModifier {
             content
                 .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace, options: .speed(1.6)))
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: symbol)
-        } else {
+        } else if #available(iOS 16.0, macOS 13.0, *) {
             content
                 .contentTransition(reduceMotion ? .identity : .opacity)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: symbol)
+        } else {
+            content
         }
     }
 }
@@ -176,7 +178,7 @@ struct PlayerSymbolBounce: ViewModifier {
                     guard !reduceMotion else { fallbackScale = 1; return }
                     fallbackTask = Task { @MainActor in
                         withAnimation(.easeOut(duration: 0.1)) { fallbackScale = 1.12 }
-                        do { try await Task.sleep(for: .milliseconds(100)) }
+                        do { try await Task.compatSleep(for: .milliseconds(100)) }
                         catch { return }
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.6)) { fallbackScale = 1 }
                     }

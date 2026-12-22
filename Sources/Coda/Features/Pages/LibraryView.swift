@@ -56,7 +56,7 @@ struct LibraryView: View {
             }
         }
         .sheet(isPresented: $showSettings) {
-            NavigationStack {
+            CompatNavigationStack {
                 SettingsView()
                     .navigationTitle("设置")
                     .toolbar {
@@ -153,7 +153,7 @@ struct LibraryView: View {
                     } else {
                     ProfileDetailCoverShelf(itemCount: account.likedAlbums.count, resetKey: account.likedAlbums.first?.id) { visibleCount in
                         ForEach(account.likedAlbums.prefix(visibleCount)) { album in
-                            NavigationLink(value: Destination.album(album.id)) {
+                            NavLink(value: Destination.album(album.id)) {
                                 CoverCardBody(coverURL: album.picUrl?.resizedImageURL(384),
                                               title: album.name, subtitle: album.artistName)
                             }
@@ -171,7 +171,7 @@ struct LibraryView: View {
                     } else {
                     ProfileDetailCoverShelf(itemCount: account.likedArtists.count, resetKey: account.likedArtists.first?.id) { visibleCount in
                         ForEach(account.likedArtists.prefix(visibleCount)) { artist in
-                            NavigationLink(value: Destination.artist(artist.id)) {
+                            NavLink(value: Destination.artist(artist.id)) {
                                 ProfileDetailArtistCardBody(artist: artist)
                             }
                             .buttonStyle(.interactiveCard)
@@ -266,7 +266,7 @@ struct LibraryView: View {
             if account.hasAuthCookie {
                 Section("我的音乐") {
                     if let liked = account.likedSongsPlaylist {
-                        NavigationLink(value: Destination.playlist(liked.id)) {
+                        NavLink(value: Destination.playlist(liked.id)) {
                             Label("我喜欢的音乐", systemImage: "heart.fill")
                                 .foregroundStyle(Theme.accent)
                         }
@@ -322,7 +322,7 @@ struct LibraryView: View {
                             } else {
                             collectionShelf(count: account.likedAlbums.count) { visibleCount in
                                 ForEach(account.likedAlbums.prefix(visibleCount)) { album in
-                                    NavigationLink(value: Destination.album(album.id)) {
+                                    NavLink(value: Destination.album(album.id)) {
                                         CoverCardBody(coverURL: album.picUrl?.resizedImageURL(384),
                                                       title: album.name, subtitle: album.artistName)
                                     }
@@ -344,7 +344,7 @@ struct LibraryView: View {
                             } else {
                             collectionShelf(count: account.likedArtists.count) { visibleCount in
                                 ForEach(account.likedArtists.prefix(visibleCount)) { artist in
-                                    NavigationLink(value: Destination.artist(artist.id)) {
+                                    NavLink(value: Destination.artist(artist.id)) {
                                         ProfileDetailArtistCardBody(artist: artist)
                                     }
                                     .buttonStyle(.interactiveCard)
@@ -397,7 +397,7 @@ struct LibraryView: View {
     private func playlistShelf(_ playlists: [PlaylistSummary]) -> some View {
         ProfileDetailCoverShelf(itemCount: playlists.count, resetKey: playlists.first?.id) { visibleCount in
             ForEach(playlists.prefix(visibleCount)) { playlist in
-                NavigationLink(value: Destination.playlist(playlist.id)) {
+                NavLink(value: Destination.playlist(playlist.id)) {
                     PlaylistCoverCard(playlist: playlist, subtitle: "\(playlist.trackCount) 首")
                 }
                 .buttonStyle(.interactiveCard)
@@ -415,8 +415,9 @@ struct LibraryView: View {
             EmptyView()
         } metadata: {
             VStack(alignment: .leading, spacing: 6) {
-                ViewThatFits(in: .horizontal) {
+                CompatViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) { listeningStatistics }
+                } second: {
                     VStack(alignment: .leading, spacing: 4) { listeningStatistics }
                 }
                 Text("用户 ID \(account.displayUserID)")

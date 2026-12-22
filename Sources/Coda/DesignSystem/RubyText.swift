@@ -205,7 +205,26 @@ struct RubyText: View, Animatable {
         )
         let attributed = RubyAttributedString.make(segments, style: style, alphas: alphas)
 
-        return RubyTextLayout(attributed: attributed) {
+        #if os(iOS)
+        if #available(iOS 16.0, *) {
+            return AnyView(layoutView(attributed))
+        }
+        // iOS 15 has no Layout protocol; show the base text with a regular
+        // SwiftUI Text so wrapping and sizing stay native.
+        return AnyView(
+            Text(attributed.string)
+                .font(.system(size: size, weight: weight))
+                .foregroundColor(color)
+                .multilineTextAlignment(alignment == .center ? .center : (alignment == .right ? .trailing : .leading))
+        )
+        #else
+        return AnyView(layoutView(attributed))
+        #endif
+    }
+
+    @available(iOS 16.0, macOS 13.0, *)
+    private func layoutView(_ attributed: NSAttributedString) -> some View {
+        RubyTextLayout(attributed: attributed) {
             Canvas(rendersAsynchronously: false) { context, canvasSize in
                 context.withCGContext { cgContext in
                     cgContext.saveGState()
@@ -232,6 +251,7 @@ private final class AttributedBox: @unchecked Sendable {
     init(_ string: NSAttributedString) { self.string = string }
 }
 
+@available(iOS 16.0, macOS 13.0, *)
 private struct RubyTextLayout: Layout {
     private let box: AttributedBox
 

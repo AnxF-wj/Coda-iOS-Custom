@@ -18,6 +18,10 @@ private struct OpenDestinationKey: EnvironmentKey {
     static let defaultValue: (Destination) -> Void = { _ in }
 }
 
+private struct NavPushKey: EnvironmentKey {
+    static let defaultValue: ((Destination) -> Void)? = nil
+}
+
 extension EnvironmentValues {
     var popDestination: (() -> Void)? {
         get { self[PopDestinationKey.self] }
@@ -32,6 +36,11 @@ extension EnvironmentValues {
     var openDestination: (Destination) -> Void {
         get { self[OpenDestinationKey.self] }
         set { self[OpenDestinationKey.self] = newValue }
+    }
+
+    var navPush: ((Destination) -> Void)? {
+        get { self[NavPushKey.self] }
+        set { self[NavPushKey.self] = newValue }
     }
 }
 
@@ -145,6 +154,27 @@ extension Array where Element == Destination {
 
 /// Registers all shared navigation destinations on a stack.
 struct DestinationsModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 16.0, *) {
+            content.navigationDestination(for: Destination.self) { destination in
+                DestinationHostView(destination: destination)
+            }
+        } else {
+            // iOS 15 uses `CompatNavigationStack`, which resolves destinations itself.
+            content
+        }
+        #else
+        content.navigationDestination(for: Destination.self) { destination in
+            DestinationHostView(destination: destination)
+        }
+        #endif
+    }
+}
+
+/// One pushed destination with the shared chrome it needs on every platform.
+struct DestinationHostView: View {
+    let destination: Destination
     @Environment(\.compactWindowLayout) private var compactWindowLayout
     @EnvironmentObject private var account: AccountStore
     #if os(iOS)
@@ -153,43 +183,41 @@ struct DestinationsModifier: ViewModifier {
     @Environment(\.iPadChrome) private var iPadChrome
     #endif
 
-    func body(content: Content) -> some View {
-        content.navigationDestination(for: Destination.self) { destination in
-            sizedDestinationView(for: destination)
-                .id(destination)
-                #if os(iOS)
-                .environment(\.sceneScrollPage, .init(section: scrollPage?.section ?? .home,
-                                                    path: [destination]))
-                #endif
-                .playerContentInset()
-                .appNavigationBarBackground()
-        }
+    var body: some View {
+        sizedDestinationView
+            .id(destination)
+            #if os(iOS)
+            .environment(\.sceneScrollPage, .init(section: scrollPage?.section ?? .home,
+                                                path: [destination]))
+            #endif
+            .playerContentInset()
+            .appNavigationBarBackground()
     }
 
     @ViewBuilder
-    private func sizedDestinationView(for destination: Destination) -> some View {
+    private var sizedDestinationView: some View {
         if compactWindowLayout {
-            destinationView(for: destination)
+            destinationView
                 .navigationBarBackButtonHidden(false)
         } else {
         #if os(iOS)
         if let mainColumnGeometry, iPadChrome == .legacy {
-            destinationView(for: destination)
+            destinationView
                 .iPadDestinationBackButton()
                 .legacyIPadContentClearance(geometry: mainColumnGeometry)
         } else if let mainColumnGeometry {
             // Pushed pages need their own subscription: NavigationStack can
             // retain the environment captured when the destination was pushed.
             IPadDetailColumnContent(geometry: mainColumnGeometry) {
-                destinationView(for: destination)
+                destinationView
                     .iPadDestinationBackButton()
             }
         } else {
-            destinationView(for: destination)
+            destinationView
                 .iPadDestinationBackButton()
         }
         #else
-        destinationView(for: destination)
+        destinationView
             .navigationBarBackButtonHidden(true)
             .safeAreaInset(edge: .top, alignment: .leading, spacing: 12) {
                 DesktopDestinationBackButton()
@@ -201,7 +229,7 @@ struct DestinationsModifier: ViewModifier {
     }
 
     @ViewBuilder
-    private func destinationView(for destination: Destination) -> some View {
+    private var destinationView: some View {
         switch destination {
         case .sidebar(let item):
             SidebarDestinationView(item: item)
@@ -254,6 +282,156 @@ struct DestinationsModifier: ViewModifier {
         }
     }
 }
+
+// MARK: - Navigation compatibility (iOS 15)
+
+/// `NavigationStack` is iOS 16+. On iOS 15 this falls back to a path-driven
+/// `NavigationView` stack so the rest of the app can keep using the same API.
+struct CompatNavigationStack<Content: View>: View {
+    private let pathBinding: Binding<[Destination]>?
+    private let content: () -> Content
+
+    init(@ViewBuilder content: @escaping () -> Content) {
+        self.pathBinding = nil
+        self.content = content
+    }
+
+    init(path: Binding<[Destination]>, @ViewBuilder content: @escaping () -> Content) {
+        self.pathBinding = path
+        self.content = content
+    }
+
+    var body: some View {
+        #if os(iOS)
+        if #available(iOS 16.0, *) {
+            if let pathBinding {
+                NavigationStack(path: pathBinding) { content() }
+            } else {
+                NavigationStack { content() }
+            }
+        } else if let pathBinding {
+            LegacyDestinationStack(path: pathBinding, root: content)
+        } else {
+            NavigationView { content() }
+                .navigationViewStyle(.stack)
+        }
+        #else
+        if let pathBinding {
+            NavigationStack(path: pathBinding) { content() }
+        } else {
+            NavigationStack { content() }
+        }
+        #endif
+    }
+}
+
+/// `NavigationLink(value:)` is iOS 16+. On iOS 15 this pushes onto the
+/// enclosing `CompatNavigationStack` through the environment.
+struct NavLink<Label: View>: View {
+    let value: Destination
+    let label: () -> Label
+    @Environment(\.navPush) private var navPush
+    @Environment(\.openDestination) private var openDestination
+
+    init(value: Destination, @ViewBuilder label: @escaping () -> Label) {
+        self.value = value
+        self.label = label
+    }
+
+    var body: some View {
+        #if os(iOS)
+        if #available(iOS 16.0, *) {
+            NavigationLink(value: value) { label() }
+        } else {
+            Button {
+                if let navPush {
+                    navPush(value)
+                } else {
+                    openDestination(value)
+                }
+            } label: {
+                label()
+            }
+            .buttonStyle(.plain)
+        }
+        #else
+        NavigationLink(value: value) { label() }
+        #endif
+    }
+}
+
+#if os(iOS)
+private struct LegacyDestinationStack<Root: View>: View {
+    @Binding var path: [Destination]
+    let root: () -> Root
+
+    var body: some View {
+        NavigationView {
+            root()
+                .background(
+                    LegacyDestinationPushLink(
+                        destination: path.first,
+                        path: $path,
+                        pushIndex: 0
+                    ) { next in
+                        LegacyDestinationHost(destination: next, index: 0, path: $path)
+                    }
+                )
+        }
+        .navigationViewStyle(.stack)
+        .environment(\.navPush, { destination in
+            var destinations = path
+            destinations.appendIfNotCurrent(destination)
+            path = destinations
+        })
+    }
+}
+
+private struct LegacyDestinationHost: View {
+    let destination: Destination
+    let index: Int
+    @Binding var path: [Destination]
+
+    var body: some View {
+        DestinationHostView(destination: destination)
+            .background(
+                LegacyDestinationPushLink(
+                    destination: path.count > index + 1 ? path[index + 1] : nil,
+                    path: $path,
+                    pushIndex: index + 1
+                ) { next in
+                    LegacyDestinationHost(destination: next, index: index + 1, path: $path)
+                }
+            )
+    }
+}
+
+private struct LegacyDestinationPushLink<Host: View>: View {
+    let destination: Destination?
+    @Binding var path: [Destination]
+    let pushIndex: Int
+    let host: (Destination) -> Host
+
+    var body: some View {
+        if let destination {
+            NavigationLink(
+                isActive: Binding(
+                    get: { path.count > pushIndex },
+                    set: { active in
+                        if !active, path.count > pushIndex {
+                            path = Array(path.prefix(pushIndex))
+                        }
+                    }
+                ),
+                destination: { host(destination) },
+                label: { EmptyView() }
+            )
+            .opacity(0)
+            .accessibilityHidden(true)
+        }
+    }
+}
+#endif
 
 extension View {
     func desktopContentClearance() -> some View {

@@ -135,7 +135,7 @@ struct MainWindow: View {
                         browsingViewportSize = viewport.size
                         compactWindowLayout = viewport.size.width < WindowLayout.compactWidth
                     }
-                    .onGeometryChange(for: Bool.self) { geometry in
+                    .compatGeometryChange(for: Bool.self) { geometry in
                         geometry.size.width < WindowLayout.compactWidth
                     } action: { compact in
                         if !player.showNowPlaying { compactWindowLayout = compact }
@@ -474,7 +474,17 @@ struct MainWindow: View {
     #endif
 
     #if os(iOS)
+    @ViewBuilder
     private var splitInterface: some View {
+        if #available(iOS 16.0, *) {
+            splitContent
+        } else {
+            legacyFloatingInterface
+        }
+    }
+
+    @available(iOS 16.0, *)
+    private var splitContent: some View {
         NavigationSplitView(columnVisibility: .constant(.all)) {
             sidebarColumn
         } detail: {
@@ -493,6 +503,7 @@ struct MainWindow: View {
         }
     }
 
+    @available(iOS 16.0, *)
     @ViewBuilder
     private var sidebarColumn: some View {
         let sidebar = SidebarView(selection: sidebarSelection, onSearchSelected: {
@@ -511,7 +522,7 @@ struct MainWindow: View {
     #endif
 
     private var detailStack: some View {
-        NavigationStack(path: pathBinding) {
+        CompatNavigationStack(path: pathBinding) {
             // A sidebar selection is the stack's root, not a pushed page.
             // iPadOS can rebuild the stack when the scene returns to the
             // foreground; its root must still represent the selected section.
@@ -793,7 +804,7 @@ struct MainWindowConfigurator: NSViewRepresentable {
                         self.fullScreenUpdate?.cancel()
                         // Reapply once SwiftUI finishes committing window chrome.
                         self.fullScreenUpdate = Task { @MainActor [weak self] in
-                            do { try await Task.sleep(for: .milliseconds(100)) }
+                            do { try await Task.compatSleep(for: .milliseconds(100)) }
                             catch { return }
                             self?.reassertChromeState()
                         }
@@ -923,7 +934,7 @@ struct ToastOverlay: ViewModifier {
                 }
             }
             .allowsHitTesting(false)
-            .animation(.spring(duration: 0.3), value: center.current)
+            .animation(.compatSpring(duration: 0.3), value: center.current)
         }
     }
 }

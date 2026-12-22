@@ -150,7 +150,7 @@ struct AppleMusicLyricsColumn: View {
                             // the next line change would start from that error.
                             // Writing frames directly avoids merging a
                             // preference dictionary across every visible row.
-                            .onGeometryChange(for: CGRect.self) { row in
+                            .compatGeometryChange(for: CGRect.self) { row in
                                 row.frame(in: .named("appleMusicLyricContent"))
                             } action: { frame in
                                 scrollGeometry.measured[index] = frame
@@ -191,7 +191,7 @@ struct AppleMusicLyricsColumn: View {
                     #endif
                 }
                 #if os(macOS)
-                .scrollClipDisabled()
+                .compatScrollClipDisabled()
                 .padding(.top, -overscan)
                 #endif
                 .coordinateSpace(name: "appleMusicLyricViewport")
@@ -210,7 +210,7 @@ struct AppleMusicLyricsColumn: View {
                     // A revised lazy height can end the native scroll short of
                     // the destination; never leave rows displaced afterwards.
                     guard let current = movement else { return }
-                    do { try await Task.sleep(for: .seconds(current.duration + 0.4)) } catch { return }
+                    do { try await Task.compatSleep(for: .seconds(current.duration + 0.4)) } catch { return }
                     if movement?.id == current.id { movement = nil }
                     #endif
                 }
@@ -230,7 +230,7 @@ struct AppleMusicLyricsColumn: View {
                     // Keep confirmation through the scroll spring, including
                     // tapping the current line. A new tap cancels this task.
                     do {
-                        try await Task.sleep(for: .milliseconds(reduceMotion ? 150 : 380))
+                        try await Task.compatSleep(for: .milliseconds(reduceMotion ? 150 : 380))
                         for _ in 0..<40 {
                             try Task.checkCancellation()
                             guard seekFeedback?.id == feedback.id else { return }
@@ -241,7 +241,7 @@ struct AppleMusicLyricsColumn: View {
                                    - viewport.size.height * anchor.y) <= 2 {
                                 break
                             }
-                            try await Task.sleep(for: .milliseconds(50))
+                            try await Task.compatSleep(for: .milliseconds(50))
                         }
                     } catch { return }
                     guard seekFeedback?.id == feedback.id else { return }
@@ -457,7 +457,7 @@ struct AppleMusicLyricsColumn: View {
         scroll(proxy, to: index, height: height, transaction: transaction)
         do {
             for _ in 0..<12 {
-                try await Task.sleep(for: .milliseconds(8))
+                try await Task.compatSleep(for: .milliseconds(8))
                 guard movement?.id == current.id else { return }
                 if let offset = scrollGeometry.offset, let frame = scrollGeometry.frames[index],
                    abs(frame.minY + offset - (height - frame.height) * anchor.y) <= 1 {
@@ -472,7 +472,7 @@ struct AppleMusicLyricsColumn: View {
             // the measured positions instead of dropping the prepared offset.
             current.start(at: .now, frames: scrollGeometry.frames, scrollOffset: offset, viewportHeight: height)
             withTransaction(transaction) { movement = current }
-            try await Task.sleep(for: .seconds(current.duration + 0.05))
+            try await Task.compatSleep(for: .seconds(current.duration + 0.05))
         } catch { return }
         guard !Task.isCancelled, movement?.id == current.id else { return }
         withTransaction(transaction) { movement = nil }

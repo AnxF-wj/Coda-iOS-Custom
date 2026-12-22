@@ -159,7 +159,7 @@ struct SongCommentsColumn: View {
             .padding(.vertical, Theme.Spacing.control)
         }
         #if os(iOS)
-        .scrollDismissesKeyboard(.interactively)
+        .compatScrollDismissesKeyboardInteractively()
         #endif
         .refreshable { await model.reload() }
     }
@@ -264,7 +264,7 @@ struct SongCommentsColumn: View {
                     }
                 }
                 HStack(alignment: .bottom, spacing: Theme.Spacing.control) {
-                    TextField("写下你的感受…", text: $model.draft, axis: .vertical)
+                    CompatVerticalTextField("写下你的感受…", text: $model.draft)
                         .font(Theme.Typography.body)
                         .lineLimit(1...4)
                         .focused($isComposing)

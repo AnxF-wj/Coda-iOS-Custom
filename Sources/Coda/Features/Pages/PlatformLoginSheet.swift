@@ -159,7 +159,7 @@ struct PlatformLoginSheet: View {
     private func poll(_ qr: PendingQR) async throws {
         var failures = 0
         while !Task.isCancelled {
-            try await Task.sleep(for: .seconds(3))
+            try await Task.compatSleep(for: .seconds(3))
             let result: PollResult
             do {
                 result = try await pollOnce(qr)
@@ -240,7 +240,7 @@ struct PlatformLoginSheet: View {
             } catch let error where Self.isTransient(error) {
                 failures += 1
                 if failures >= Self.maxTransientFailures { throw error }
-                try await Task.sleep(for: .seconds(2))
+                try await Task.compatSleep(for: .seconds(2))
             } catch {
                 pending = nil
                 throw error
@@ -309,7 +309,7 @@ struct PlatformLoginSheet: View {
         image = decoded
         status = "等待使用汽水音乐扫码"
         while !Task.isCancelled {
-            try await Task.sleep(for: .seconds(3))
+            try await Task.compatSleep(for: .seconds(3))
             if qishuiAuth.isQRCodeExpired(token: qr.token) { status = "二维码已过期，请刷新"; return }
             let state = try await qishuiAuth.pollQRCode(token: qr.token)
             try Task.checkCancellation()
