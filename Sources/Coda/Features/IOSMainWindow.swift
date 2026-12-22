@@ -1105,7 +1105,7 @@ public struct IOSMainWindow: View {
     @ViewBuilder
     private func tabStack<Content: View>(
         _ tab: IOSTab,
-        @ViewBuilder _ content: () -> Content
+        @ViewBuilder _ content: @escaping () -> Content
     ) -> some View {
         CompatNavigationStack(path: binding(for: tab)) {
             content().appDestinations()
