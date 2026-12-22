@@ -1570,7 +1570,7 @@ struct NowPlayingTrackMoreMenu: View {
         } label: {
             moreButtonLabel
         }
-        .menuOrder(.fixed)
+        .compatFixedMenuOrder()
         .tint(.white)
         .preferredColorScheme(.dark)
         .buttonStyle(.pressable)

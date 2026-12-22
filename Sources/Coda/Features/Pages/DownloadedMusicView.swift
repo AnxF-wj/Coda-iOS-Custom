@@ -85,8 +85,8 @@ struct DownloadedMusicView: View {
             refreshGate.finish(ticket, success: true)
         }
         .toolbar {
-            if !trackLayout.usesPanel || isSelecting {
-                ToolbarItem(placement: .primaryAction) {
+            ToolbarItem(placement: .primaryAction) {
+                if !trackLayout.usesPanel || isSelecting {
                     Button(isSelecting ? String(localized: "完成") : String(localized: "选择")) {
                         selectedIDs = []
                         isSelecting.toggle()

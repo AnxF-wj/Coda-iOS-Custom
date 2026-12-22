@@ -34,7 +34,7 @@ extension View {
             }
         )
         .onPreferenceChange(CompatGeometryChangeKey<T>.self) { value in
-            action(value)
+            if let value { action(value) }
         }
     }
 
@@ -53,6 +53,26 @@ extension View {
             lineLimit(count, reservesSpace: reservesSpace)
         } else {
             lineLimit(count)
+        }
+    }
+
+    /// `lineLimit(_: ClosedRange<Int>)` is iOS 16+/macOS 13+.
+    @ViewBuilder
+    func compatLineLimit(_ range: ClosedRange<Int>) -> some View {
+        if #available(iOS 16.0, macOS 13.0, *) {
+            lineLimit(range)
+        } else {
+            lineLimit(range.upperBound)
+        }
+    }
+
+    /// `menuOrder(_:)` is iOS 16+/macOS 13+.
+    @ViewBuilder
+    func compatFixedMenuOrder() -> some View {
+        if #available(iOS 16.0, macOS 13.0, *) {
+            menuOrder(.fixed)
+        } else {
+            self
         }
     }
 

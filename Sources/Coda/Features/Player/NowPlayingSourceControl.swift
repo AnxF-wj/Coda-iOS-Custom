@@ -43,7 +43,7 @@ struct NowPlayingSourceControl: View {
             .accessibilityLabel("切换音源")
             .accessibilityValue(currentName)
             .accessibilityHint("从自定义音源中选择，按延迟与音质推荐")
-            .menuOrder(.fixed)
+            .compatFixedMenuOrder()
         }
     }
 

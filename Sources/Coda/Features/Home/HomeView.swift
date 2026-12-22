@@ -233,8 +233,8 @@ struct HomeView: View {
         // corner so the 推荐 page stays uncluttered until it is used. The iPad's
         // split view keeps its sidebar entry instead of a second control.
         .toolbar {
-            if phoneLayout.isEnabled {
-                ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .topBarLeading) {
+                if phoneLayout.isEnabled {
                     ProviderSwitchMenu()
                 }
             }

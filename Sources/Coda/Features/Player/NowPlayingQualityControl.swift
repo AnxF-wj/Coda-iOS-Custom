@@ -123,7 +123,7 @@ struct NowPlayingQualityControl: View {
         .accessibilityValue(title)
         .accessibilityHint("选择当前歌曲音质或总是最高")
         .accessibilityIdentifier("nowPlayingAudioQuality")
-        .menuOrder(.fixed)
+        .compatFixedMenuOrder()
     }
 
     @ViewBuilder

@@ -169,7 +169,7 @@ final class SpectrumOnsetMailbox: @unchecked Sendable {
         var melody: Float = 0
         var timestamp: TimeInterval = 0
     }
-    private let storage = OSAllocatedUnfairLock(initialState: Peaks())
+    private let storage = CompatStateLock(initialState: Peaks())
 
     func publish(bass: Float, melody: Float, now: TimeInterval) -> Bool {
         storage.withLockIfAvailable { peaks in
