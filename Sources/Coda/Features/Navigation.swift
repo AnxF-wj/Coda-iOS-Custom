@@ -368,15 +368,7 @@ private struct LegacyDestinationStack<Root: View>: View {
     var body: some View {
         NavigationView {
             root()
-                .background(
-                    LegacyDestinationPushLink(
-                        destination: path.first,
-                        path: $path,
-                        pushIndex: 0
-                    ) { next in
-                        LegacyDestinationHost(destination: next, index: 0, path: $path)
-                    }
-                )
+                .background(LegacyDestinationLink(path: $path, index: 0))
         }
         .navigationViewStyle(.stack)
         .environment(\.navPush, { destination in
@@ -394,40 +386,56 @@ private struct LegacyDestinationHost: View {
 
     var body: some View {
         DestinationHostView(destination: destination)
-            .background(
-                LegacyDestinationPushLink(
-                    destination: path.count > index + 1 ? path[index + 1] : nil,
-                    path: $path,
-                    pushIndex: index + 1
-                ) { next in
-                    LegacyDestinationHost(destination: next, index: index + 1, path: $path)
-                }
-            )
+            .background(LegacyDestinationLink(path: $path, index: index + 1))
     }
 }
 
-private struct LegacyDestinationPushLink<Host: View>: View {
-    let destination: Destination?
+/// Keeps one hidden `NavigationLink` mounted per stack depth. On iOS 15 a
+/// `NavigationLink` that is inserted into the hierarchy already active (the
+/// old `if let destination { ... }` form) leaves NavigationView's state
+/// machine half-presented; tapping "每日推荐" then crashed as soon as the
+/// pushed page arrived. Always mounting the link means activation is only an
+/// `isActive` false -> true transition, which iOS 15 handles.
+private struct LegacyDestinationLink: View {
     @Binding var path: [Destination]
-    let pushIndex: Int
-    let host: (Destination) -> Host
+    /// The link at `index` presents `path[index]` and is active while
+    /// `path.count > index`.
+    let index: Int
+
+    private var isActive: Bool { path.count > index }
 
     var body: some View {
-        if let destination {
-            NavigationLink(
-                isActive: Binding(
-                    get: { path.count > pushIndex },
-                    set: { active in
-                        if !active, path.count > pushIndex {
-                            path = Array(path.prefix(pushIndex))
-                        }
-                    }
-                ),
-                destination: { host(destination) },
-                label: { EmptyView() }
-            )
-            .opacity(0)
-            .accessibilityHidden(true)
+        NavigationLink(
+            isActive: Binding(
+                get: { isActive },
+                set: { active in
+                    guard !active, path.count > index else { return }
+                    // The system already popped this page. Drop the path entry
+                    // it owned (and anything deeper) so the binding stays in
+                    // sync with the visible stack.
+                    path = Array(path.prefix(index))
+                }
+            ),
+            destination: {
+                LegacyDestinationDestination(path: $path, index: index)
+            },
+            label: { EmptyView() }
+        )
+        .isDetailLink(false)
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct LegacyDestinationDestination: View {
+    @Binding var path: [Destination]
+    let index: Int
+
+    var body: some View {
+        if path.indices.contains(index) {
+            LegacyDestinationHost(destination: path[index], index: index, path: $path)
+        } else {
+            EmptyView()
         }
     }
 }
