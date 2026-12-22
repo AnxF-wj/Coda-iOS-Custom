@@ -19,6 +19,7 @@ struct PlaylistHeader<Actions: View>: View {
     @ViewBuilder var actions: () -> Actions
 
     var body: some View {
+        let _ = CrashDiagnostics.trace("PlaylistHeader.body wide=\(usesWideDetailHeader) loading=\(isLoading) title=\(title)")
         if usesWideDetailHeader {
             IPadDetailHeader(artworkURL: artworkURL, title: title,
                                  subtitle: subtitle, avatarURL: avatarURL,
@@ -88,6 +89,7 @@ struct PlaylistDetailHero<Actions: View>: View {
     @ScaledMetric(relativeTo: .subheadline) private var metadataLineHeight: CGFloat = 18
 
     var body: some View {
+        let _ = CrashDiagnostics.trace("PlaylistDetailHero.body wide=\(usesWideDetailHeader) loading=\(isLoading)")
         if usesWideDetailHeader {
             IPadDetailHeader(artworkURL: artworkURL, title: title,
                                  subtitle: subtitle, avatarURL: avatarURL,
@@ -264,6 +266,7 @@ struct PlaylistPrimaryActions<More: View>: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
+        let _ = CrashDiagnostics.trace("PlaylistPrimaryActions.body save=\(showsSaveButton) canPlay=\(canPlay)")
         HStack(alignment: .bottom, spacing: Theme.Spacing.control) {
             if showsSaveButton {
                 Button(action: onToggleSaved) {

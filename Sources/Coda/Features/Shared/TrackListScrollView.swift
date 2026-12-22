@@ -188,6 +188,7 @@ struct MusicTrackPanel: View {
 
     @ViewBuilder
     var body: some View {
+        let _ = CrashDiagnostics.trace("MusicTrackPanel.body horizontal=\(scrollsHorizontally) count=\(tracks.count)")
         if scrollsHorizontally {
             horizontalShelf
         } else {

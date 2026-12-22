@@ -21,6 +21,7 @@ struct DailySongsView: View {
 
     var body: some View {
         let displayed = isLoading || errorMessage != nil ? [] : sort.tracks(tracks, matching: filter)
+        let _ = CrashDiagnostics.trace("daily.body loading=\(isLoading) phone=\(usesPhoneHeader) tracks=\(tracks.count) shown=\(displayed.count) error=\(errorMessage ?? "-")")
         ScenePreservingScrollView {
             VStack(alignment: .leading, spacing: usesPhoneHeader ? 16 : 20) {
                 if isLoading {
@@ -121,11 +122,16 @@ struct DailySongsView: View {
     }
 
     private func load(force: Bool = true, afresh: Bool = false) async {
+        CrashDiagnostics.trace("daily.load begin force=\(force) afresh=\(afresh)")
         let binding = MusicProviderContext.shared.authenticationKey
         await resource.load(lifetime: 86_400, key: SidebarResources.dailyPeriod(), force: force) {
             guard account.isLoggedIn else { throw NeteaseAPIError.needLogin }
-            return try await NeteaseAPI.dailyRecommendSongs(afresh: afresh)
+            CrashDiagnostics.trace("daily.fetch begin provider=\(account.provider.name)")
+            let songs = try await NeteaseAPI.dailyRecommendSongs(afresh: afresh)
+            CrashDiagnostics.trace("daily.fetch end count=\(songs.count)")
+            return songs
         }
+        CrashDiagnostics.trace("daily.load end error=\(resource.error ?? "-")")
         if afresh, !Task.isCancelled, resource.error == nil,
            binding == MusicProviderContext.shared.authenticationKey { replacements = [:] }
     }

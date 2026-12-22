@@ -129,7 +129,8 @@ struct DetailArtworkBackground: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content
+        let _ = CrashDiagnostics.trace("artwork.body url=\(artworkURL ?? "-") uses=\(usesArtworkBackground)")
+        return content
             .background {
                 if usesArtworkBackground {
                     GeometryReader { geometry in

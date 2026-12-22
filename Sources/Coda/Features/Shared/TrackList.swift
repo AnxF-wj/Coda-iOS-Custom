@@ -787,6 +787,7 @@ struct TrackListView: View {
 
     @ViewBuilder
     var body: some View {
+        let _ = CrashDiagnostics.trace("TrackListView.body count=\(tracks.count) columns=\(columns) horizontal=\(horizontalLayout != nil)")
         if let horizontalLayout {
             LazyHGrid(rows: Array(repeating: GridItem(.fixed(horizontalLayout.rowHeight), spacing: rowSpacing),
                                  count: max(1, horizontalLayout.rows)), alignment: .top, spacing: Theme.Spacing.group) {

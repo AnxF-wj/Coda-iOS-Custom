@@ -184,6 +184,7 @@ struct DestinationHostView: View {
     #endif
 
     var body: some View {
+        let _ = CrashDiagnostics.trace("hostView.body dest=\(destination)")
         sizedDestinationView
             .id(destination)
             #if os(iOS)
@@ -344,6 +345,7 @@ struct NavLink<Label: View>: View {
             NavigationLink(value: value) { label() }
         } else {
             Button {
+                CrashDiagnostics.trace("navTap \(value) hasNavPush=\(navPush != nil)")
                 if let navPush {
                     navPush(value)
                 } else {
@@ -372,9 +374,11 @@ private struct LegacyDestinationStack<Root: View>: View {
         }
         .navigationViewStyle(.stack)
         .environment(\.navPush, { destination in
+            CrashDiagnostics.trace("navPush \(destination) before=\(path.count)")
             var destinations = path
             destinations.appendIfNotCurrent(destination)
             path = destinations
+            CrashDiagnostics.trace("navPush \(destination) after=\(path.count)")
         })
     }
 }
@@ -385,6 +389,7 @@ private struct LegacyDestinationHost: View {
     @Binding var path: [Destination]
 
     var body: some View {
+        let _ = CrashDiagnostics.trace("host.body index=\(index) dest=\(destination)")
         DestinationHostView(destination: destination)
             .background(LegacyDestinationLink(path: $path, index: index + 1))
     }
@@ -405,10 +410,12 @@ private struct LegacyDestinationLink: View {
     private var isActive: Bool { path.count > index }
 
     var body: some View {
+        let _ = CrashDiagnostics.trace("link.body index=\(index) active=\(isActive) count=\(path.count)")
         NavigationLink(
             isActive: Binding(
                 get: { isActive },
                 set: { active in
+                    CrashDiagnostics.trace("link.set index=\(index) active=\(active) count=\(path.count)")
                     guard !active, path.count > index else { return }
                     // The system already popped this page. Drop the path entry
                     // it owned (and anything deeper) so the binding stays in
@@ -432,6 +439,7 @@ private struct LegacyDestinationDestination: View {
     let index: Int
 
     var body: some View {
+        let _ = CrashDiagnostics.trace("dest.body index=\(index) count=\(path.count) has=\(path.indices.contains(index))")
         if path.indices.contains(index) {
             LegacyDestinationHost(destination: path[index], index: index, path: $path)
         } else {
