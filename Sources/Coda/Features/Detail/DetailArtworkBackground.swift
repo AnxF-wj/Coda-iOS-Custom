@@ -116,7 +116,6 @@ struct DetailArtworkBackground: ViewModifier {
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var assets: DetailArtworkAssets?
-    @State private var backgroundID = 0
     @State private var foregroundScheme: ColorScheme?
 
     private var palette: DetailArtworkAssets {
@@ -135,19 +134,19 @@ struct DetailArtworkBackground: ViewModifier {
                 if usesArtworkBackground {
                     GeometryReader { geometry in
                         ZStack {
-                            // Keep the base opaque while complete background layers dissolve.
+                            // Keep the base opaque while the artwork layer fades in over it.
                             DetailArtworkAssets.fallback(dark: systemScheme == .dark).background
+                            // iOS 15 AttributeGraph aborts when a dynamic `.id` + `.transition`
+                            // is swapped inside a background GeometryReader while artwork loads
+                            // ("attempting to create attribute with no subgraph: CachedView<..., Int>").
+                            // Keep a single stable layer and animate opacity only; no identity change.
                             artworkLayer(palette, size: geometry.size)
-                                .id(backgroundID)
-                                // Keep outgoing layers opaque until the incoming layer
-                                // covers them, avoiding a gray dip halfway through a dissolve.
-                                .transition(reduceMotion ? .identity : .asymmetric(
-                                    insertion: .opacity,
-                                    removal: .opacity.animation(.linear(duration: 0.001).delay(0.55))))
-                                .zIndex(Double(backgroundID))
+                                .opacity(assets == nil ? 0 : 1)
                         }
                         .frame(width: geometry.size.width, height: geometry.size.height)
                         .clipped()
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.45),
+                                   value: assets != nil)
                     }
                     .ignoresSafeArea().accessibilityHidden(true)
                 } else {
@@ -169,19 +168,12 @@ struct DetailArtworkBackground: ViewModifier {
                 if let cached { loaded = cached }
                 else { loaded = await provider.assets(for: url) }
                 guard !Task.isCancelled, let loaded else { return }
-                // A cache hit on first presentation needs no delayed reveal.
-                let duration = assets == nil ? 0.4 : 0.55
-                let animation: Animation? = reduceMotion || (assets == nil && cached != nil)
-                    // Gentle onset followed by a longer settling phase, without
-                    // the pronounced middle acceleration of the standard easeInOut.
-                    ? nil : .timingCurve(0.25, 0, 0.2, 1, duration: duration)
-                withAnimation(animation) {
-                    assets = loaded
-                    backgroundID += 1
-                }
+                // Mutate state without identity churn; the layer's opacity animation
+                // (driven by `assets != nil`) handles the reveal.
                 var transaction = Transaction(animation: nil)
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
+                    assets = loaded
                     foregroundScheme = loaded.isDark ? .dark : .light
                 }
             }
