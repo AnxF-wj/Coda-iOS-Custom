@@ -133,7 +133,10 @@ final class PlayerService: ObservableObject {
     @Published private var trackResolution: (generation: Int, task: Task<Void, Never>)?
     private var qishuiPrefetch: (trackID: String, quality: AudioQuality, task: Task<Void, Never>)?
     @Published private(set) var isPlaying = false {
-        didSet { updateLyricsCursor(at: livePlaybackTime); samplePlaybackReporting() }
+        didSet {
+            if !isPlaying { audioWaitDeadline = nil }
+            updateLyricsCursor(at: livePlaybackTime); samplePlaybackReporting()
+        }
     }
     @Published private(set) var isBuffering = false {
         didSet { updateLyricsCursor(at: livePlaybackTime); samplePlaybackReporting() }
@@ -235,6 +238,19 @@ final class PlayerService: ObservableObject {
     private var failureRetryTask: Task<Void, Never>?
     private static let playbackStallTimeout: TimeInterval = 10
     private static let playbackStartStallTimeout: TimeInterval = 24
+    /// Total time a newly selected song may spend resolving, failing over
+    /// between sources and opening the engine before it must be audible.
+    /// Waiting longer only leaves the player silent until the user taps play.
+    private static let trackStartDeadline: TimeInterval = 45
+    /// Once audible playback stalls, how long the automatic source failover
+    /// may take to bring sound back before the song is skipped.
+    private static let stallRecoveryDeadline: TimeInterval = 30
+    /// Absolute instant by which the current attempt must produce audible
+    /// progress; nil once the song is playing (or nothing is being awaited).
+    private var audioWaitDeadline: ContinuousClock.Instant?
+    /// Anchors the first position sample of an item, so a resume offset can
+    /// never be mistaken for playback progress.
+    private var playbackBaselineReady = false
 
     /// Live playback position straight from the player, for smooth per-frame
     /// karaoke highlighting (the published `progress` is intentionally coarse).
@@ -1011,6 +1027,7 @@ final class PlayerService: ObservableObject {
         engine.httpDataSink = nil
         isBuffering = false
         lastObservedPlaybackPosition = 0
+        playbackBaselineReady = false
         lastPlaybackProgressTime = ContinuousClock.now
         pendingSeekStartedAt = ContinuousClock.now
         completion?()
@@ -1026,13 +1043,16 @@ final class PlayerService: ObservableObject {
 
     private func samplePlaybackClock() {
         let now = ContinuousClock.now
-        if lastClockSampleTime.duration(to: now).timeInterval > 1.5 {
+        let gap = lastClockSampleTime.duration(to: now)
+        if gap.timeInterval > 1.5 {
             // The app was suspended in the background; the elapsed wall time
-            // there is not a stream stall.
+            // there is not a stream stall (nor a reason to skip the song).
             lastPlaybackProgressTime = now
             pendingSeekStartedAt = now
+            if let deadline = audioWaitDeadline { audioWaitDeadline = deadline + gap }
         }
         lastClockSampleTime = now
+        if enforceAudioDeadline(at: now) { return }
         monitorPlaybackStall(at: now)
         guard !isScrubbing, pendingSeek == nil,
               let seconds = engine.currentPlaybackTime, seconds.isFinite else { return }
@@ -1068,16 +1088,26 @@ final class PlayerService: ObservableObject {
         }
         guard engine.hasCurrentItem else {
             // Resolution before the deck has an item is bounded by the source
-            // timeouts and the deck's own open deadline.
+            // timeouts, the deck's own open deadline and the audio wait window.
             lastPlaybackProgressTime = now
             lastObservedPlaybackPosition = 0
+            playbackBaselineReady = false
             return
         }
         let elapsed = lastPlaybackProgressTime.duration(to: now).timeInterval
         if let seconds = engine.currentPlaybackTime, seconds.isFinite {
+            guard playbackBaselineReady else {
+                // Anchor on the item's first sample: seeking/resuming starts
+                // at an offset that is not progress yet.
+                playbackBaselineReady = true
+                lastObservedPlaybackPosition = seconds
+                lastPlaybackProgressTime = now
+                return
+            }
             if abs(seconds - lastObservedPlaybackPosition) > 0.005 {
                 lastObservedPlaybackPosition = seconds
                 lastPlaybackProgressTime = now
+                if engine.state == .playing { audioWaitDeadline = nil }
                 return
             }
             if elapsed >= Self.playbackStallTimeout {
@@ -1121,6 +1151,11 @@ final class PlayerService: ObservableObject {
         clearEngine()
         releaseCurrentPlaybackResources()
         AudioSpectrum.shared.beginPreparing()
+        // The failover itself gets a bounded window: if no source brings the
+        // sound back in time the song is skipped (keeping a tighter start
+        // window when the song was still within it).
+        let recoveryDeadline = ContinuousClock.now + .seconds(Self.stallRecoveryDeadline)
+        audioWaitDeadline = audioWaitDeadline.map { min($0, recoveryDeadline) } ?? recoveryDeadline
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
             await self.attemptAnotherSource(track, generation: generation,
@@ -1129,6 +1164,62 @@ final class PlayerService: ObservableObject {
             if self.trackResolution?.generation == generation { self.trackResolution = nil }
         }
         trackResolution = (generation, task)
+    }
+
+    // MARK: - Hard "must be audible" deadline
+
+    /// Returns true when the deadline fired and the player has already moved
+    /// on, so the caller must stop sampling the abandoned stream.
+    private func enforceAudioDeadline(at now: ContinuousClock.Instant) -> Bool {
+        guard isPlaying, !isScrubbing, let deadline = audioWaitDeadline,
+              now >= deadline, let track = currentTrack else { return false }
+        skipUnstartableTrack(track)
+        return true
+    }
+
+    /// Gives up on a song that produced no audible progress within its window
+    /// (it never started after being selected, or it did not come back after a
+    /// stall). Anything still resolving for it is cancelled and the next song
+    /// is started, instead of leaving the player silent until a manual tap.
+    private func skipUnstartableTrack(_ track: Track) {
+        guard currentTrack?.id == track.id, isPlaying else { return }
+        audioWaitDeadline = nil
+        consecutiveFailures += 1
+        let reason = String(localized: "等待超时")
+        if let sourceID = currentUnblockSourceID {
+            noteFailure(source: sourceID, reason: reason)
+        }
+        if playbackFailure == nil {
+            playbackFailure = PlaybackFailure(platform: PlaybackSourceResolver.platformName(track),
+                                              official: reason)
+        }
+        let name = track.name
+        zzTrace("audioDeadline skip track=\(track.id) failures=\(consecutiveFailures) pos=\(progress)")
+        // Abort whatever is still resolving so a late answer cannot restart
+        // the song after we have moved on.
+        resolveGeneration += 1
+        trackResolution?.task.cancel()
+        trackResolution = nil
+        currentUnblockSourceID = nil
+        currentCustomSourceID = nil
+        unblockSource = nil
+        pendingSeek = nil
+        seekCompletion = nil
+        clearEngine()
+        releaseCurrentPlaybackResources()
+        AudioSpectrum.shared.reset()
+        NowPlayingManager.shared.updateElapsed(progress, rate: 0)
+        if consecutiveFailures < 5 {
+            ToastCenter.shared.show(String(localized: "「\(name)」加载超时，已自动跳到下一首"))
+            advancingAfterFailure = true
+            advanceToNext(userInitiated: false)
+        } else {
+            // Every song in a row ran out of time: stop churning through the
+            // queue and say why instead of waiting forever.
+            isPlaying = false
+            persistState()
+            ToastCenter.shared.show(String(localized: "连续多首歌曲加载超时，已停止自动切歌"))
+        }
     }
 
     /// After every source failed and playback stopped, try again on its own a
@@ -1470,6 +1561,10 @@ final class PlayerService: ObservableObject {
         scrobbled = false
         historySession = nil
         isPlaying = true
+        // The whole attempt for this song (resolve + failover + engine open)
+        // must produce audible progress within the start window; otherwise
+        // the deadline skips it.
+        audioWaitDeadline = ContinuousClock.now + .seconds(Self.trackStartDeadline)
         lyricsCursor.activeIndex = nil
         // Before the URL is even resolved: holds the bars still rather than
         // letting them fall back to the decorative animation for the moment it
