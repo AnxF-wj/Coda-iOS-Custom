@@ -1123,7 +1123,7 @@ final class PlayerService: ObservableObject {
         AudioSpectrum.shared.beginPreparing()
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.attemptAnotherSource(track: track, generation: generation,
+            await self.attemptAnotherSource(track, generation: generation,
                                             reason: PlaybackStallError(),
                                             requiresActivePlayback: true, resumeAt: position)
             if self.trackResolution?.generation == generation { self.trackResolution = nil }
@@ -1885,7 +1885,7 @@ final class PlayerService: ObservableObject {
     private func openAnotherSource(_ track: Track, generation: Int, reason: Error?,
                                    requiresActivePlayback: Bool, resumeAt: TimeInterval) {
         Task { @MainActor [weak self] in
-            await self?.attemptAnotherSource(track: track, generation: generation, reason: reason,
+            await self?.attemptAnotherSource(track, generation: generation, reason: reason,
                                              requiresActivePlayback: requiresActivePlayback,
                                              resumeAt: resumeAt)
         }
