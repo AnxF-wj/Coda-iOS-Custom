@@ -1937,6 +1937,15 @@ final class PlayerService: ObservableObject {
         releaseCurrentPlaybackResources()
         let connectivity = error.map(ConnectivityFailure.matches) ?? false
 
+        // A stream that accepted the request but never delivered audio will
+        // not be fixed by asking the same source again; skip straight to the
+        // remaining sources instead of burning another open deadline.
+        if error is StreamLoadTimeoutError {
+            openAnotherSource(track, generation: generation, reason: error, requiresActivePlayback: false,
+                              resumeAt: progress > 1 ? progress : 0)
+            return
+        }
+
         guard itemRetryGeneration != generation else {
             if connectivity, usesOfflineQueue {
                 handleConnectivityItemFailure(track: track, generation: generation)
