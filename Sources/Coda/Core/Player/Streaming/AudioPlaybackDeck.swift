@@ -5,6 +5,11 @@
 
 enum AudioPlaybackState: Equatable { case idle, loading, paused, playing }
 
+/// A stream whose format probe or playback start never settled in time.
+struct StreamLoadTimeoutError: LocalizedError {
+    var errorDescription: String? { String(localized: "加载音频超时") }
+}
+
 @MainActor
 final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
     var onStateChanged: (() -> Void)?
@@ -19,6 +24,11 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
     private(set) var channelCount: AVAudioChannelCount = 2
     private var player: AudioPlayer?
     private var loadContinuation: CheckedContinuation<Bool, Never>?
+    /// Bounds the whole open (format probe + engine start). A stream that
+    /// accepts the request and then goes quiet must not leave `load` — and the
+    /// source failover waiting on it — suspended forever.
+    private var loadDeadlineTask: Task<Void, Never>?
+    private static let loadDeadline: TimeInterval = 18
     private var source: URL?
     private var finishedPosition: TimeInterval?
     private var currentEntryID: AudioEntryId?
@@ -82,8 +92,42 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         initialSeek = max(startAt, 0)
         isSeeking = true
         transition(to: .loading)
-        let format = await AudioPlaybackFormat.load(from: source)
-        guard itemID == id, !Task.isCancelled else { return false }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                loadContinuation = continuation
+                loadDeadlineTask = Task { @MainActor [weak self] in
+                    do {
+                        try await Task<Never, Never>.compatSleep(for: .seconds(Self.loadDeadline))
+                    } catch {
+                        return
+                    }
+                    guard let self, self.itemID == id else { return }
+                    self.failLoad(id: id, error: StreamLoadTimeoutError())
+                }
+                // The format probe talks to the network (`AVURLAsset.loadTracks`)
+                // and is covered by the same deadline as the engine start.
+                Task { @MainActor [weak self] in
+                    let format = await AudioPlaybackFormat.load(from: source)
+                    guard let self, self.itemID == id, self.loadContinuation != nil else { return }
+                    self.beginPlayback(id: id, source: source, format: format,
+                                       autoplay: autoplay, bufferDuration: bufferDuration)
+                }
+            }
+        } onCancel: { [weak self] in
+            // A cancelled open (track replaced or paused) must settle its
+            // continuation just like the previous direct-await path did.
+            guard let self else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.itemID == id else { return }
+                self.clear()
+            }
+        }
+    }
+
+    private func beginPlayback(id: UUID, source: URL, format: AVAudioFormat?,
+                               autoplay: Bool, bufferDuration: TimeInterval) {
+        guard itemID == id, loadContinuation != nil else { return }
+        wantsPlayback = autoplay
         let player = AudioPlayer(
             configuration: AudioPlayerConfiguration(
                 bufferSizeInSeconds: max(bufferDuration, 8),
@@ -96,10 +140,30 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         if let sampleSink {
             player.frameFiltering.add(entry: "coda.spectrum") { buffer, _ in sampleSink(buffer) }
         }
-        return await withCheckedContinuation { continuation in
-            loadContinuation = continuation
-            player.play(url: source)
-        }
+        player.play(url: source)
+    }
+
+    /// Finishes the pending `load` exactly once and cancels its deadline.
+    private func finishLoad(_ result: Bool) {
+        loadDeadlineTask?.cancel()
+        loadDeadlineTask = nil
+        let continuation = loadContinuation
+        loadContinuation = nil
+        continuation?.resume(returning: result)
+    }
+
+    private func failLoad(id: UUID, error: Error) {
+        guard itemID == id, loadContinuation != nil else { return }
+        self.error = error
+        isSeeking = false
+        initialSeek = nil
+        wantsPlayback = false
+        player?.delegate = nil
+        player?.stop()
+        player = nil
+        finishLoad(false)
+        transition(to: .paused)
+        onFailure?(error)
     }
 
     func play() {
@@ -155,8 +219,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         wantsPlayback = false
         playbackRate = 1
         error = nil
-        loadContinuation?.resume(returning: false)
-        loadContinuation = nil
+        finishLoad(false)
         transition(to: .idle)
     }
 
@@ -185,8 +248,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
             if !wantsPlayback { player.pause() }
             player.volume = outputVolume
             transition(to: wantsPlayback ? .playing : .paused)
-            loadContinuation?.resume(returning: true)
-            loadContinuation = nil
+            finishLoad(true)
             if completedSeek { onSeekCompleted?() }
         case .bufferring, .running:
             transition(to: .loading)
@@ -206,8 +268,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         finishedPosition = progress
         isSeeking = false
         wantsPlayback = false
-        loadContinuation?.resume(returning: false)
-        loadContinuation = nil
+        finishLoad(false)
         transition(to: .paused)
         onEnded?()
     }
@@ -217,8 +278,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         isSeeking = false
         wantsPlayback = false
         transition(to: .paused)
-        loadContinuation?.resume(returning: false)
-        loadContinuation = nil
+        finishLoad(false)
         onFailure?(error)
     }
     func audioPlayerDidFinishBuffering(player: AudioPlayer, with entryId: AudioEntryId) {}

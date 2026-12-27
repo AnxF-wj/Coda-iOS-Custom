@@ -225,6 +225,16 @@ final class PlayerService: ObservableObject {
 
     private let engine = AudioPlaybackDeck()
     private var lastPlaybackCheckpoint = ContinuousClock.now
+    /// Wall-clock sampling for stall detection: a stream that goes quiet
+    /// without ever reporting an error must recover (switch source or retry)
+    /// on its own instead of waiting for a manual tap.
+    private var lastClockSampleTime = ContinuousClock.now
+    private var lastPlaybackProgressTime = ContinuousClock.now
+    private var lastObservedPlaybackPosition: TimeInterval = 0
+    private var pendingSeekStartedAt = ContinuousClock.now
+    private var failureRetryTask: Task<Void, Never>?
+    private static let playbackStallTimeout: TimeInterval = 10
+    private static let playbackStartStallTimeout: TimeInterval = 24
 
     /// Live playback position straight from the player, for smooth per-frame
     /// karaoke highlighting (the published `progress` is intentionally coarse).
@@ -555,6 +565,10 @@ final class PlayerService: ObservableObject {
             startPlaying(track, resumeAt: progress)
             return
         } else {
+            failureRetryTask?.cancel()
+            failureRetryTask = nil
+            lastPlaybackProgressTime = ContinuousClock.now
+            pendingSeekStartedAt = ContinuousClock.now
             engine.play()
             zzTrace("toggle engine.play state=\(engine.state) t=\(String(describing: engine.currentPlaybackTime)) progress=\(progress)")
             isPlaying = engine.state == .playing || engine.state == .loading
@@ -564,6 +578,8 @@ final class PlayerService: ObservableObject {
     }
 
     func pause() {
+        failureRetryTask?.cancel()
+        failureRetryTask = nil
         fmLoadID = nil
         cancelQishuiFeedLoad()
         if let resolution = trackResolution, resolution.generation == resolveGeneration {
@@ -656,6 +672,7 @@ final class PlayerService: ObservableObject {
         }
         seekCompletion?()
         pendingSeek = (target, itemID)
+        pendingSeekStartedAt = ContinuousClock.now
         seekCompletion = completion
         engine.seek(to: target)
         updateLyricsCursor(at: target)
@@ -968,6 +985,8 @@ final class PlayerService: ObservableObject {
     private func finishSeek() {
         guard let pendingSeek, engine.itemID == pendingSeek.itemID else { return }
         self.pendingSeek = nil
+        lastObservedPlaybackPosition = pendingSeek.target
+        lastPlaybackProgressTime = ContinuousClock.now
         progress = livePlaybackTime
         zzTrace("finishSeek progress=\(progress)")
         updateLyricsCursor(at: progress)
@@ -991,6 +1010,9 @@ final class PlayerService: ObservableObject {
         engine.clear()
         engine.httpDataSink = nil
         isBuffering = false
+        lastObservedPlaybackPosition = 0
+        lastPlaybackProgressTime = ContinuousClock.now
+        pendingSeekStartedAt = ContinuousClock.now
         completion?()
     }
 
@@ -1003,6 +1025,15 @@ final class PlayerService: ObservableObject {
     }
 
     private func samplePlaybackClock() {
+        let now = ContinuousClock.now
+        if lastClockSampleTime.duration(to: now).timeInterval > 1.5 {
+            // The app was suspended in the background; the elapsed wall time
+            // there is not a stream stall.
+            lastPlaybackProgressTime = now
+            pendingSeekStartedAt = now
+        }
+        lastClockSampleTime = now
+        monitorPlaybackStall(at: now)
         guard !isScrubbing, pendingSeek == nil,
               let seconds = engine.currentPlaybackTime, seconds.isFinite else { return }
         samplePlaybackReporting(position: seconds, advancing: isPlaying && engine.state == .playing && !isBuffering)
@@ -1016,6 +1047,108 @@ final class PlayerService: ObservableObject {
             NowPlayingManager.shared.updateElapsed(seconds, rate: Double(engine.rate))
         }
         if isPlaying, lastPlaybackCheckpoint.duration(to: .now) >= .seconds(20) { persistState() }
+    }
+
+    // MARK: - Stall watchdog & automatic recovery
+
+    /// Runs on every clock tick. A stream loading or playing must keep moving
+    /// the playhead; if it stops for the stall window the current source is
+    /// marked failed and the next source is tried from the last position.
+    private func monitorPlaybackStall(at now: ContinuousClock.Instant) {
+        guard isPlaying, !isScrubbing,
+              !isSwitchingAudioQuality, !isSwitchingSource else {
+            lastPlaybackProgressTime = now
+            return
+        }
+        if pendingSeek != nil {
+            if pendingSeekStartedAt.duration(to: now).timeInterval >= Self.playbackStallTimeout {
+                recoverFromStalledPlayback()
+            }
+            return
+        }
+        guard engine.hasCurrentItem else {
+            // Resolution before the deck has an item is bounded by the source
+            // timeouts and the deck's own open deadline.
+            lastPlaybackProgressTime = now
+            lastObservedPlaybackPosition = 0
+            return
+        }
+        let elapsed = lastPlaybackProgressTime.duration(to: now).timeInterval
+        if let seconds = engine.currentPlaybackTime, seconds.isFinite {
+            if abs(seconds - lastObservedPlaybackPosition) > 0.005 {
+                lastObservedPlaybackPosition = seconds
+                lastPlaybackProgressTime = now
+                return
+            }
+            if elapsed >= Self.playbackStallTimeout {
+                recoverFromStalledPlayback()
+            }
+        } else {
+            // No position yet: either still opening (the deck deadline handles
+            // it) or an established deck stopped reporting time.
+            let limit = lastObservedPlaybackPosition > 0
+                ? Self.playbackStallTimeout : Self.playbackStartStallTimeout
+            if elapsed >= limit {
+                recoverFromStalledPlayback()
+            }
+        }
+    }
+
+    /// The current stream will not deliver audio on its own: remember it as
+    /// failed, drop the deck, and let the normal failover chain pick the next
+    /// source from where playback stopped.
+    private func recoverFromStalledPlayback() {
+        guard isPlaying, let track = currentTrack else { return }
+        let position = max(progress, livePlaybackTime)
+        if let sourceID = currentUnblockSourceID {
+            noteFailure(source: sourceID, reason: String(localized: "播放卡顿超时"))
+            attemptedUnblockSources.insert(sourceID)
+        }
+        zzTrace("stall recovery track=\(track.id) pos=\(position) gen=\(resolveGeneration)")
+        currentUnblockSourceID = nil
+        currentCustomSourceID = nil
+        unblockSource = nil
+        externalQualityTitle = nil
+        externalBitrate = nil
+        reportingBitrate = nil
+        servedQuality = nil
+        pendingSeek = nil
+        seekCompletion = nil
+        trackResolution?.task.cancel()
+        trackResolution = nil
+        resolveGeneration += 1
+        let generation = resolveGeneration
+        clearEngine()
+        releaseCurrentPlaybackResources()
+        AudioSpectrum.shared.beginPreparing()
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.attemptAnotherSource(track: track, generation: generation,
+                                            reason: PlaybackStallError(),
+                                            requiresActivePlayback: true, resumeAt: position)
+            if self.trackResolution?.generation == generation { self.trackResolution = nil }
+        }
+        trackResolution = (generation, task)
+    }
+
+    /// After every source failed and playback stopped, try again on its own a
+    /// few seconds later instead of waiting for a manual tap.
+    private func scheduleFailureRecovery(for track: Track) {
+        guard !usesOfflineQueue else { return }
+        failureRetryTask?.cancel()
+        failureRetryTask = Task { @MainActor [weak self] in
+            do {
+                try await Task<Never, Never>.compatSleep(for: .seconds(6))
+            } catch {
+                return
+            }
+            guard let self, !Task.isCancelled,
+                  self.currentTrack?.id == track.id, !self.isPlaying,
+                  self.offlineIssue == nil else { return }
+            self.failureRetryTask = nil
+            self.consecutiveFailures = 0
+            self.startPlaying(track, resumeAt: self.progress)
+        }
     }
 
     func toggleShuffle() {
@@ -1296,6 +1429,11 @@ final class PlayerService: ObservableObject {
 
     private func startPlaying(_ track: Track,
                               localLease: OfflinePlaybackLease? = nil, resumeAt: TimeInterval = 0) {
+        failureRetryTask?.cancel()
+        failureRetryTask = nil
+        lastObservedPlaybackPosition = 0
+        lastPlaybackProgressTime = ContinuousClock.now
+        pendingSeekStartedAt = ContinuousClock.now
         guard (track.platformSong?.source.rawValue ?? "netease") == MusicProviderContext.shared.current.rawValue else {
             ToastCenter.shared.show("请先切换到歌曲所属的音乐平台")
             return
@@ -1554,6 +1692,8 @@ final class PlayerService: ObservableObject {
             advanceToNext(userInitiated: false)
         } else {
             isPlaying = false
+            NowPlayingManager.shared.updateElapsed(progress, rate: 0)
+            scheduleFailureRecovery(for: track)
         }
     }
 
@@ -1744,20 +1884,27 @@ final class PlayerService: ObservableObject {
     /// tried, or say why nothing plays.
     private func openAnotherSource(_ track: Track, generation: Int, reason: Error?,
                                    requiresActivePlayback: Bool, resumeAt: TimeInterval) {
-        Task {
-            if let reason, ConnectivityFailure.matches(reason),
-               let lease = await acquireOfflineLease(for: track, generation: generation, anyQuality: true) {
-                await playOfflineFile(lease, for: track, generation: generation, resumeAt: resumeAt)
-                return
-            }
-            guard generation == resolveGeneration else { return }
-            let official = PlaybackSourceResolver.Official(error: reason)
-            guard let rest = await openResolvedSource(track, official: official, generation: generation,
-                                                      requiresActivePlayback: requiresActivePlayback,
-                                                      resumeAt: resumeAt) else { return }
-            guard generation == resolveGeneration, rest.url == nil else { return }
-            handleUnplayable(track)
+        Task { @MainActor [weak self] in
+            await self?.attemptAnotherSource(track: track, generation: generation, reason: reason,
+                                             requiresActivePlayback: requiresActivePlayback,
+                                             resumeAt: resumeAt)
         }
+    }
+
+    private func attemptAnotherSource(_ track: Track, generation: Int, reason: Error?,
+                                      requiresActivePlayback: Bool, resumeAt: TimeInterval) async {
+        if let reason, ConnectivityFailure.matches(reason),
+           let lease = await acquireOfflineLease(for: track, generation: generation, anyQuality: true) {
+            await playOfflineFile(lease, for: track, generation: generation, resumeAt: resumeAt)
+            return
+        }
+        guard generation == resolveGeneration else { return }
+        let official = PlaybackSourceResolver.Official(error: reason)
+        guard let rest = await openResolvedSource(track, official: official, generation: generation,
+                                                  requiresActivePlayback: requiresActivePlayback,
+                                                  resumeAt: resumeAt) else { return }
+        guard generation == resolveGeneration, rest.url == nil else { return }
+        handleUnplayable(track)
     }
 
     /// The song is playing for real: the failure streak is over.
@@ -2398,5 +2545,10 @@ final class PlayerService: ObservableObject {
 #if os(iOS)
 import os
 private let zzLog = Logger(subsystem: "wow.caicai.coda.zz", category: "seek")
+/// A stream that was expected to play made no progress in time.
+struct PlaybackStallError: LocalizedError {
+    var errorDescription: String? { String(localized: "播放卡顿超时") }
+}
+
 func zzTrace(_ m: String) { zzLog.notice("ZZ \(m, privacy: .public)") }
 #endif
